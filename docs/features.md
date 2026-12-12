@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| Last Updated | 2026-11-21 |
+| Last Updated | 2026-12-13 |
 
 > `Last Updated` 는 문서 내용이 실제로 바뀐 날만 적는다. 시각은 적지 않는다.
 
@@ -33,6 +33,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `evaluation_decision` | decision 모델을 Jev 행 또는 JevBench 티어에서 채점 | `llmclick run configs/evaluation/decision.yaml`, `POST /api/jobs` | 구현됨 |
 | `evaluation_embedding` | 임베딩 모델을 MTEB 태스크로 채점 | `llmclick run configs/evaluation/embedding.yaml`, `POST /api/jobs` | 구현됨 |
 | `evaluation_wakeword` | 웨이크워드 검출기의 미검출률과 시간당 오수락 측정 | `llmclick run configs/evaluation/wakeword.yaml`, `POST /api/jobs` | 구현됨 |
+| `gateway_routing` | 한국어 업무 요청의 과제 라벨(11개)과 복잡도(3개)를 한 번의 forward 로 확률과 함께 내는 decision model: 합성 데이터 생성, 학습, 사람 평가셋 채점의 config 사슬 | `llmclick run configs/data/gateway_routing_claude.yaml`, `configs/data/gateway_routing_gpt.yaml`, `configs/llm/gateway_routing.yaml`, `configs/evaluation/gateway_routing.yaml`, `POST /api/jobs` | 구현됨(합성 데이터 생성과 실제 모델 학습은 미실행) |
 | `job_api` | config 검증, 백그라운드 Job 실행과 조회, 평가 리포트 조회, 레시피 목록 | `POST /api/jobs` 외 [job_api](#job_api-http-job-api) 참조 | 구현됨 |
 | `llm_agent_rl` | 여러 턴 동안 환경의 도구를 호출하며 답하는 agentic RL(궤적 단위 GRPO) | `llmclick run configs/llm/agent_rl.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_decision_cispo` | decision 헤드 LLM 의 추론 강화(CISPO) | `llmclick run configs/llm/decision_cispo.yaml`, `POST /api/jobs` | 구현됨 |
@@ -100,15 +101,15 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 ### data_synthetic: 합성 학습 데이터 생성
 
-**설명**: 시드에서 교사 모델(anthropic, local, ollama, openai)로 프롬프트를 만들고, 선택적으로 Evol-Instruct 로 어렵게 바꾼 뒤, 답변을 받아 검증하고, 중복과 평가셋 유출을 걸러 목표 레시피 형식의 학습 행으로 쓴다. 교사 호출은 자연 키로 캐시되고 예산을 매 호출 전에 확인한다.
+**설명**: 시드에서 교사 모델(anthropic, claude_cli, codex_cli, local, ollama, openai)로 프롬프트를 만들고, 선택적으로 Evol-Instruct 로 어렵게 바꾼 뒤, 답변을 받아 검증하고, 중복과 평가셋 유출을 걸러 목표 레시피 형식의 학습 행으로 쓴다. 교사 호출은 자연 키로 캐시되고 예산을 매 호출 전에 확인한다.
 
-**진입점**: `llmclick run configs/data/synthetic.yaml`, `llmclick run configs/data/route.yaml`, `POST /api/jobs`.
+**진입점**: `llmclick run configs/data/synthetic.yaml`, `llmclick run configs/data/route.yaml`, `llmclick run configs/data/gateway_routing_claude.yaml`, `POST /api/jobs`.
 
 **입력과 결과**
 
 | 입력 | 결과 |
 |---|---|
-| config 의 `teacher`, `seeds`, `prompts`(생성기), `evolve`(선택), `respond`(`keep_reasoning: true` 면 교사의 추론을 sft 행의 `reasoning_content` 로), `verify`(스키마, 보상, 다수결, 판정자), `select.assemble`(`sft`, `dpo`, `grpo`, `decision`, `kto`: judge 점수가 `select.kto_threshold` 이상이면 바람직함, 프롬프트의 판정된 답마다 한 행) | `select` 스테이지의 `rows.jsonl`(목표 레시피 형식), manifest, 행 수와 제외 사유별 카운트 |
+| config 의 `teacher`, `seeds`, `prompts`(생성기; `labelled_requests` 는 `attachments` 로 첨부 종류와 길이를 `context` 에 붙임), `evolve`(선택), `respond`(`teacher` 가 있으면 그 모델이 답함, `keep_reasoning: true` 면 교사의 추론을 sft 행의 `reasoning_content` 로), `verify`(스키마, 보상, 다수결, 판정자), `select.assemble`(`sft`, `dpo`, `grpo`, `decision`, `kto`: judge 점수가 `select.kto_threshold` 이상이면 바람직함, 프롬프트의 판정된 답마다 한 행), `select.scored`(decision 행의 두 번째 질문: 교사의 JSON 답에 적힌 신호 점수의 합으로 라벨) | `select` 스테이지의 `rows.jsonl`(목표 레시피 형식), manifest, 행 수와 제외 사유별 카운트 |
 
 **처리 흐름**: `SyntheticData` 에서 `seeds`, `prompts`, `evolve`(config 에 `evolve` 가 있을 때만), `respond`, `verify`, `select` 순.
 
@@ -118,19 +119,22 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 |---|---|---|
 | `data/evolve_stage.py` | stage | `evolve`: Evol-Instruct 연산자(`EVOLVERS`)로 프롬프트를 어렵게 바꾸고 실패를 제거 |
 | `data/respond_stage.py` | stage | `respond`: 교사가 프롬프트마다 N번 답변(`keep_reasoning` 이면 추론도 캐시), 예산 초과 시 `BudgetExceeded` |
-| `data/verify_stage.py` | stage | `verify`: 스키마, sorry 규칙, 보상, 다수결 검사 후 판정자, 거절 사유 기록 |
+| `data/verify_stage.py` | stage | `verify`: 스키마, sorry 규칙, 보상, 다수결 검사 후 판정자, 거절 사유 기록; `select.scored` 가 있으면 `labels_of()` 가 JSON 답을 라벨로 읽고 보상은 결정 라벨, 다수결은 점수 라벨을 본다 |
 | `data/select_stage.py` | stage | `select`: 중복과 유출 제거, 목표 레시피 형식으로 조립, manifest 기록 |
 
 **테스트**
 
 | 종류 | 파일 |
 |---|---|
-| 단위 | `tests/unit/test_data_synthetic_teacher_client.py` |
-| 통합 | `tests/integ/test_data_synthetic.py` |
+| 단위 | `tests/unit/test_data_synthetic_teacher_client.py`, `tests/unit/test_data_synthetic_data_config.py`, `tests/unit/test_data_synthetic_prompts_stage.py`, `tests/unit/test_data_synthetic_verify_stage.py` |
+| 통합 | `tests/integ/test_data_synthetic.py`, `tests/integ/test_gateway_routing.py` |
 
 **제약과 미구현**:
-- `respond.keep_reasoning` 은 `assemble: sft` 에서만 쓰고, ollama 교사는 `think: true` 가 필요하다. anthropic 교사는 요약된 thinking 만 돌려주므로 거부한다. openai 형식 서버는 `reasoning_content`(vLLM, SGLang)나 `reasoning` 을, local 교사는 생성문의 thinking 블록을 끝 토큰에서 나눠 쓴다(`data/teacher_client.py`). 이 키는 기본값이면 지문에서 빠진다.
-- 시드는 `values` 와 `source` 중 하나만, `source` 에는 `field` 가 필요하다. 등록되지 않은 evolve 연산자, 보상, 판정 교사는 config 검증에서 거부한다. `assemble: decision` 이나 `verify.schema_recipe: llm_decision_sft` 에는 `select.decision` 이 필요하다(`data/data_config.py`).
+- `respond.keep_reasoning` 은 `assemble: sft` 에서만 쓰고, ollama 교사는 `think: true` 가 필요하다. anthropic, claude_cli, codex_cli 교사는 원래의 추론을 돌려주지 않으므로 거부한다.
+- `claude_cli`(`claude -p`, 도구 없이 한 턴, 설정과 세션 저장 없음)와 `codex_cli`(`codex exec --json`, 읽기 전용 샌드박스, 사용자 설정과 세션 파일 없음, system 프롬프트는 본문 앞에 붙임; 실행 파일은 PATH 의 `codex`, 없으면 ChatGPT 앱의 `codex-cli/bin/codex`)는 로컬에 로그인된 CLI 를 subprocess 리스트 인자로 부른다. 둘 다 seed, temperature, 토큰 상한을 받지 않아 재실행의 동일성은 스테이지 캐시가 보장한다. 비용은 claude 가 보고하는 정가(또는 `price`), codex 는 `price` 로 계산하되 캐시된 입력 토큰은 10% 로 센다(호출마다 codex 자체 프롬프트 약 12k 토큰이 대부분 캐시). codex 는 오류도 종료 코드 0 에 `error`, `turn.failed` 이벤트로 알리므로 그 이벤트를 실패로 올린다.
+- CLI 교사의 컨텍스트 격리(실측): 두 CLI 는 작업 디렉터리에 묶인 지시 파일을 읽는다. claude 는 `--setting-sources ""` 로 CLAUDE.md 와 설정을 빼도 그 경로의 auto memory(`MEMORY.md`)를 넣고, codex 는 cwd 와 git 루트까지의 AGENTS.md 를 넣는다(git 밖이면 cwd 만). 그래서 교사마다 빈 임시 디렉터리를 만들어 거기서 실행한다(`cwd` 파라미터로 바꿀 수 있음). 이 상태에서 탐침 질문에 두 CLI 모두 지시 파일, 메모리, 마커 없음을 보고했다. 남는 것: claude 는 환경 줄(cwd, OS)과 로그인 계정의 이메일을 system 에 붙이고(끌 수 없음), codex 는 셸, 웹, 에이전트 도구를 가진다(`--disable` 로 안 빠짐; 읽기 전용 샌드박스, 승인 거부, 빈 cwd 가 한계). 요청 본문은 신뢰하지 않는 입력이므로 codex 의 도구 호출은 그 안에서만 가능하다. `command`, `timeout`, `cwd` 는 지문에서 뺀다(`data/teacher_client.py`). openai 형식 서버는 `reasoning_content`(vLLM, SGLang)나 `reasoning` 을, local 교사는 생성문의 thinking 블록을 끝 토큰에서 나눠 쓴다(`data/teacher_client.py`). 이 키는 기본값이면 지문에서 빠진다.
+- 시드는 `values` 와 `source` 중 하나만, `source` 에는 `field` 가 필요하다. 등록되지 않은 evolve 연산자, 보상, 판정 교사, `respond.teacher` 는 config 검증에서 거부한다. `assemble: decision` 이나 `verify.schema_recipe: llm_decision_sft` 에는 `select.decision` 이, `select.scored` 에는 `select.decision` 이 필요하다. `scored.thresholds` 는 기준 수보다 하나 적고 오름차순이며 신호 합의 최댓값을 넘지 못한다(`data/data_config.py`).
+- `select.scored` 가 있으면 교사의 답은 `{"<decision.name>": 라벨, "<scored.name>": {신호: 점수}}` JSON 이어야 하고, 아니면 `labels:` 사유로 거절한다. 신호 점수는 0 에서 `max_points` 의 정수만 받는다(`data/verify_stage.py`).
 - `# ponytail:` 근사 중복 검사가 남긴 행 전부와 비교해 O(n^2) 이다. 약 5만 행을 넘으면 MinHash 와 LSH 로 바꾼다(`data/select_stage.py`).
 
 ---
@@ -270,13 +274,13 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 **설명**: decision 실험의 체크포인트를 Jev 행이나 JevBench 공개 티어에서 추론 없이, 그리고 선택 시 추론 후 채점해 accuracy, NLL, ECE 를 티어별 우연 수준과 함께, 추론 길이와 질문당 지연과 함께 쓴다.
 
-**진입점**: `llmclick run configs/evaluation/decision.yaml`, `llmclick run configs/evaluation/route.yaml`, `POST /api/jobs`.
+**진입점**: `llmclick run configs/evaluation/decision.yaml`, `llmclick run configs/evaluation/route.yaml`, `llmclick run configs/evaluation/gateway_routing.yaml`, `POST /api/jobs`.
 
 **입력과 결과**
 
 | 입력 | 결과 |
 |---|---|
-| `model`(decision 실험), `data.sources`(Jev 행 또는 `jevbench` 소스), `think`(`off`, `on`, `both`) | `items.jsonl`, 채점 결과, `report` 스테이지의 `report.json` |
+| `model`(decision 실험), `data.sources`(Jev 행 또는 `jevbench` 소스), `think`(`off`, `on`, `both`) | `items.jsonl`(문항마다 `option`, `predicted_option`), 채점 결과(티어별 `by_tier`; 질문 키가 둘 이상이면 `by_question` 에 키별 정확도, 우연 수준, 라벨별 `by_label` 의 recall 과 precision), `report` 스테이지의 `report.json` |
 
 **처리 흐름**: `DecisionEvaluation` 에서 `rows`, `score`(`DecisionScoreStage`), `report` 순.
 
@@ -362,6 +366,60 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 ---
 
 ### job_api: HTTP Job API
+### gateway_routing: Gateway Routing decision model
+
+**설명**: 온프렘 게이트웨이가 요청을 어느 모델로 보낼지 정하도록, 사용자 지시문 하나(첨부의 종류와 길이 포함)에서 과제 라벨 11개 중 하나와 복잡도 `low`, `medium`, `high` 중 하나를 선택지별 확률과 함께 한 번의 forward 로 내는 decision model 을 만든다. 새 레시피 종류 없이 `data_synthetic`, `llm_decision_sft`(readout 헤드, Qwen3.5-0.8B), `evaluation_decision` 의 config 세 개를 잇고, 세 레시피에 필요한 확장(질문 두 개짜리 행, 첨부 줄, 생성 교사와 라벨 교사 분리, 질문별과 라벨별 지표)을 더했다.
+
+**진입점**: `llmclick run configs/data/gateway_routing_claude.yaml` 과 `configs/data/gateway_routing_gpt.yaml`(합성 데이터 절반씩), `llmclick run configs/llm/gateway_routing.yaml`(학습), `llmclick run configs/evaluation/gateway_routing.yaml`(사람 평가셋 채점), `POST /api/jobs`.
+
+**입력과 결과**
+
+| 단계 | 입력 | 결과 |
+|---|---|---|
+| 데이터 | 과제 라벨을 `kind` 로 하는 상황 시드, 생성 교사(`claude_cli` 또는 `codex_cli`: 로컬에 로그인된 Claude Code CLI 와 Codex CLI, API 키 없음), 라벨 교사(반대쪽, `respond.teacher`), 복잡도 신호 5개와 임계값(`select.scored`) | `select/rows.jsonl`: Jev 행 `{"state": 요청(첨부가 있으면 `Attachments: spreadsheet (4200 tokens)` 줄, 빈 줄, 요청), "questions": {"task", "complexity"}}` |
+| 학습 | 위 두 실험의 행 | 체크포인트, `validation.json`(`accuracy`, `accuracy/task`, `accuracy/complexity`, `nll`, `ece`) |
+| 평가 | 사람이 쓴 330개 요청 `{"id"?, "instruction", "attachments", "task", "complexity"}`(`samples/evaluation/gateway_routing_human.jsonl`, 로컬; 모양은 `samples/gateway_routing_requests.jsonl`), `decision_requests` 소스가 데이터 config 의 질문과 criteria 로 Jev 행 조립 | `report.json`: `by_question.task.accuracy`(목표 0.85), `by_label` 의 라벨별 recall 과 precision |
+
+**처리 흐름**: 데이터는 `SyntheticData` 의 `seeds`, `prompts`(`labelled_requests` 가 첨부를 붙임), `respond`(라벨 교사가 요청마다 3회 JSON 으로 과제 라벨과 신호 점수), `verify`(과제 라벨이 시드와 같아야 하고, 복잡도는 신호 합의 다수결), `select`(질문 두 개짜리 Jev 행) 순. 학습과 평가는 `llm_decision_sft`, `evaluation_decision` 그대로.
+
+**구현 파일**
+
+| 파일 | 층 | 역할 |
+|---|---|---|
+| `configs/data/gateway_routing_claude.yaml`, `configs/data/gateway_routing_gpt.yaml` | config | 시드 28개, 라벨 정의, 라벨 교사의 system 프롬프트, 복잡도 신호와 임계값 `[3, 6]` |
+| `configs/llm/gateway_routing.yaml` | config | readout 헤드, LoRA, `validation.min: {accuracy/task: 0.85}` |
+| `configs/evaluation/gateway_routing.yaml` | config | 사람 평가셋, 추론 없이 요청 하나씩 |
+| `data/request_source.py` | source | `decision_requests`: 손으로 라벨한 요청 파일과 데이터 config 로 학습 행과 같은 Jev 행을 만듦(`decision_row`, `attachment_line` 재사용) |
+| `modeling/modeling_config.py` | schema | 행 소스의 `config` 경로도 지문과 API 허용 경로에 포함(`FILE_KEYS`) |
+| `data/data_config.py` | schema | `ScoredQuestion`(signals, thresholds, `label()`), `SelectSettings.scored`, `RespondSettings.teacher` |
+| `data/prompts_stage.py` | stage | `labelled_requests` 의 `attachments` 파라미터, `attachment_line()` |
+| `data/respond_stage.py` | stage | `respond.teacher` 로 라벨, 지문에 포함 |
+| `data/verify_stage.py` | stage | `labels_of()`: JSON 답에서 라벨과 신호 점수, 보상은 과제 라벨, 다수결은 복잡도 |
+| `data/select_stage.py` | stage | `decision_row()` 가 두 번째 질문을 붙임 |
+| `modeling/llm/methods/decision/decision_method.py` | method | `Item.keys`, 질문 키가 둘 이상이면 `accuracy/<키>` |
+| `evaluation/decision_evaluation.py` | stage | items 의 `option`, `predicted_option`, 리포트의 `by_question` 과 `by_label` |
+
+**테스트**
+
+| 종류 | 파일 |
+|---|---|
+| 단위 | `tests/unit/test_gateway_routing_request_source.py`, `tests/unit/test_data_synthetic_data_config.py`, `tests/unit/test_data_synthetic_verify_stage.py`, `tests/unit/test_data_synthetic_prompts_stage.py`, `tests/unit/test_llm_decision_sft_decision_method.py`, `tests/unit/test_evaluation_decision_decision_evaluation.py` |
+| 통합 | `tests/integ/test_gateway_routing.py` |
+
+**실행 순서**(아직 실행하지 않음)
+
+1. `uv run llmclick run configs/data/gateway_routing_claude.yaml` 과 `configs/data/gateway_routing_gpt.yaml`. 로그인된 `claude` 와 `codex`(PATH 또는 ChatGPT 앱)가 필요하고 키는 없다. 예산에서 멈추면 `budget.max_usd` 를 올려 다시 실행하면 답한 것은 캐시로 남는다. `verify` 의 거절 사유 중 `labels:` 비율을 본다.
+2. 두 실험 키를 `configs/llm/gateway_routing.yaml` 의 `data.sources` 경로 `<hash>` 에 넣고 `uv run llmclick run configs/llm/gateway_routing.yaml`. `validation.json` 의 `accuracy/task` 가 0.85 미만이면 validate 가 실패하고 체크포인트 링크가 생기지 않는다.
+3. 사람 평가셋을 `samples/evaluation/gateway_routing_human.jsonl` 에 쓰고(모양은 `samples/gateway_routing_requests.jsonl`), 학습 실험 키를 `configs/evaluation/gateway_routing.yaml` 의 `<hash>` 에 넣고 `uv run llmclick run configs/evaluation/gateway_routing.yaml`. `report.json` 의 `by_question.task.accuracy` 와 `by_label` 을 본다.
+
+**제약과 미구현**:
+- 데이터 config 전체 실행과 Qwen3.5-0.8B 학습은 아직 돌리지 않았다. 검증한 것은 config 네 개의 검증 통과, 가짜 교사와 tiny 모델로 데이터 생성, 학습, 평가를 이은 통합 테스트, 그리고 `claude_cli` 교사의 실제 호출 한 번(JSON 라벨 응답과 토큰, 비용 보고)이다. `codex_cli` 도 ChatGPT 앱에 든 codex(0.177.1)로 실제 호출 한 번(gpt-6.2-astra, ChatGPT 계정)을 확인했다. 두 데이터 config 전체는 미실행이다.
+- 범위는 단건 요청(대화 이력 없음)이고 첨부는 종류와 토큰 수만 state 에 들어간다. 게이트웨이는 state 를 같은 모양으로 만들어야 한다(`configs/data/gateway_routing_claude.yaml` 머리말).
+- 복잡도 임계값 `[3, 6]` 과 라벨 문구는 계획안의 초안이다. 바꾸면 데이터 실험의 지문이 바뀌어 다시 만든다.
+- 서빙 인터페이스(`task.label`, `confidence`, `model_version`), 공개 router 와 mmBERT ablation, 사람 평가셋 작성은 범위 밖이다.
+
+---
+
 
 **설명**: 레시피 실행을 HTTP 로 연다. config 를 검증만 하거나, 백그라운드 워커에서 실행하고 상태와 진행률을 조회, 취소한다. 평가 레시피가 쓴 리포트를 목록과 전문으로 읽고, 서버가 아는 레시피 목록을 돌려준다. Job 은 SQLite 테이블에 남아 재시작 후에도 조회되고, 같은 config 를 실행 중에 다시 제출하면 같은 Job 을 돌려준다.
 
@@ -498,13 +556,13 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 **설명**: 헤드가 질문의 선택지마다 점수를 내고 그 위의 교차 엔트로피로 학습한다. 선택적으로 기준 모델의 추론을 문맥으로 넣고, 보정 행으로 온도를 맞춘다.
 
-**진입점**: `llmclick run configs/llm/decision_pointer.yaml`, `llmclick run configs/llm/decision_readout.yaml`, `llmclick run configs/llm/route.yaml`, `POST /api/jobs`.
+**진입점**: `llmclick run configs/llm/decision_pointer.yaml`, `llmclick run configs/llm/decision_readout.yaml`, `llmclick run configs/llm/route.yaml`, `llmclick run configs/llm/gateway_routing.yaml`, `POST /api/jobs`.
 
 **입력과 결과**
 
 | 입력 | 결과 |
 |---|---|
-| Jev 또는 jeff 행(예: `samples/llm_decision.jsonl`), `model.head`(`pointer`, `readout`), `method`(`calibration`, `eval_think`, `head_lr`, `max_think`, `think_fraction`) | `train` 체크포인트, `validation.json`(accuracy, nll, ece, questions, temperature, 선택 시 think_accuracy) |
+| Jev 또는 jeff 행(예: `samples/llm_decision.jsonl`), `model.head`(`pointer`, `readout`), `method`(`calibration`, `eval_think`, `head_lr`, `max_think`, `think_fraction`) | `train` 체크포인트, `validation.json`(accuracy, nll, ece, questions, temperature, 선택 시 think_accuracy; 레코드가 질문 여럿을 물으면 질문 키마다 `accuracy/<키>`) |
 
 **처리 흐름**: `DecisionSFTPipeline` 에서 `data`, `train`, `validate` 순.
 
@@ -1142,7 +1200,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `data/data_config.py` | 교사, 시드, 스테이지별 config(`SyntheticConfig`, `SeedConfig`) | `data_speech`, `data_synthetic` |
 | `data/seeds_stage.py` | `seeds` 스테이지: 시드마다 안정적인 id 를 가진 행 | `data_speech`, `data_synthetic` |
 | `data/prompts_stage.py` | `prompts` 스테이지와 생성기 레지스트리 `GENERATORS` | `data_speech`, `data_synthetic` |
-| `data/teacher_client.py` | 교사 모델 4종(`TEACHERS`), 토큰과 비용 보고 | `data_speech`, `data_synthetic`, `llm_grpo`(`judge`) |
+| `data/teacher_client.py` | 교사 모델 6종(`TEACHERS`: anthropic, claude_cli, codex_cli, local, ollama, openai), 토큰과 비용 보고 | `data_speech`, `data_synthetic`, `gateway_routing`, `llm_grpo`(`judge`) |
 | `data/row_store.py` | 자연 키와 원자적 행 파일 | `data_speech`, `data_synthetic` |
 | `evaluation/__init__.py` | evaluation 채널 패키지, import 시 레시피 등록 | `evaluation_*` 전체 |
 | `evaluation/evaluation_pipeline.py` | 평가 레시피 6종과 리포트 트래커 전송 | `evaluation_*` 전체 |
@@ -1162,7 +1220,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `modeling/tuning/training_method.py` | 학습 방법 기반: 행 검사, 손실, 평가 | `llm_*`, `embedding_contrastive`, `evaluation_custom`, `evaluation_decision` |
 | `modeling/tuning/tuning_backbone.py` | 모델 카탈로그 기반: 로드, 저장, 학습 가중치 | `llm_*`, `embedding_contrastive`, `evaluation_*`(wakeword 제외) |
 | `modeling/tuning/tuning_config.py` | 백본, 행, 최적화 설정(`gradient_checkpointing` 포함), LoRA 어댑터와 QLoRA `quantize` 키, 지문에 들어가는 추가 로컬 모델(`local_models`) | `llm_*`, `embedding_contrastive`, `tts_*` |
-| `modeling/tuning/row_sources.py` | 행 소스 레지스트리(`delimited`, `huggingface`, `jevbench`, `local_jsonl`) | 전체 레시피 |
+| `modeling/tuning/row_sources.py` | 행 소스 레지스트리(`delimited`, `huggingface`, `local_jsonl`; `jevbench` 는 `evaluation/decision_evaluation.py`, `decision_requests` 는 `data/request_source.py` 가 등록) | 전체 레시피 |
 | `modeling/llm/__init__.py` | LLM 패밀리 패키지 | `llm_*` |
 | `modeling/llm/llm_pipeline.py` | LLM 학습 레시피 9종 등록 | `llm_*` |
 | `modeling/llm/llm_config.py` | 레시피별 config 와 head 검사 | `llm_*` |

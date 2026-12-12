@@ -94,9 +94,30 @@ class DecisionConfig(MeasureSettings, DecisionSettings):
         return [*super().paths(), *self.model.paths(), *self.data.paths()]
 
 
+def accuracy_block(records: list[dict[str, Any]]) -> dict[str, float]:
+    """Accuracy next to the chance level of the records' option counts, and the chance-corrected share."""
+    accuracy = sum(float(r["correct"]) for r in records) / len(records)
+    chance = sum(1 / r["options"] for r in records) / len(records)
+    return {"questions": float(len(records)), "accuracy": accuracy, "chance": chance,
+            "corrected": max(0.0, (accuracy - chance) / (1 - chance)) if chance < 1 else 0.0}
+
+
+def by_label(records: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Per option of one question: how many items carry it, how many of those are found (recall) and how many of
+    the items predicted as it are right (precision); the labels a model misses or over-predicts stand out."""
+    out: dict[str, dict[str, float]] = {}
+    for option in sorted({r["option"] for r in records}):
+        own = [r for r in records if r["option"] == option]
+        predicted = [r for r in records if r["predicted_option"] == option]
+        out[option] = {"questions": float(len(own)), "recall": sum(float(r["correct"]) for r in own) / len(own),
+                       "precision": sum(float(r["correct"]) for r in predicted) / len(predicted) if predicted else 0.0}
+    return out
+
+
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Accuracy, NLL and ECE over every question; per tier the accuracy next to the chance level of its option counts
-    and the chance-corrected share; reasoning length; latency per question (p50, p95) at the batch size used."""
+    and the chance-corrected share; per question key, when the records ask several, the same plus every label's
+    recall and precision; reasoning length; latency per question (p50, p95) at the batch size used."""
     if not records:
         return {}
     correct = [float(r["correct"]) for r in records]
@@ -111,15 +132,13 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     summary["seconds_p95"] = seconds[min(len(seconds) - 1, int(0.95 * len(seconds)))]
     tiers = sorted({r["tier"] for r in records if r.get("tier")})
     if tiers:
-        by_tier: dict[str, dict[str, float]] = {}
-        for tier in tiers:
-            own = [r for r in records if r.get("tier") == tier]
-            accuracy = sum(float(r["correct"]) for r in own) / len(own)
-            chance = sum(1 / r["options"] for r in own) / len(own)
-            by_tier[tier] = {"questions": float(len(own)), "accuracy": accuracy, "chance": chance,
-                             "corrected": max(0.0, (accuracy - chance) / (1 - chance)) if chance < 1 else 0.0}
+        by_tier = {tier: accuracy_block([r for r in records if r.get("tier") == tier]) for tier in tiers}
         summary["by_tier"] = by_tier
         summary["corrected_mean"] = sum(entry["corrected"] for entry in by_tier.values()) / len(by_tier)
+    questions = sorted({r["question"] for r in records if r.get("question")})
+    if len(questions) > 1:
+        summary["by_question"] = {key: {**accuracy_block(own), "by_label": by_label(own)}
+                                  for key in questions if (own := [r for r in records if r["question"] == key])}
     return summary
 
 
@@ -170,6 +189,7 @@ class DecisionScoreStage(Stage[MeasureSettings]):
                 predicted = int(own.argmax())
                 records.append({"id": row.get("id"), "tier": row.get("tier"), "family": row.get("family"), "question": entry.key,
                                 "options": len(entry.options), "label": entry.label, "predicted": predicted,
+                                "option": entry.keys[entry.label], "predicted_option": entry.keys[predicted],
                                 "correct": predicted == entry.label, "confidence": float(own.max()),
                                 "p_label": float(own[entry.label]), "think_tokens": len(chain), "closed": bool(closed),
                                 "seconds": seconds})

@@ -1,8 +1,11 @@
-"""The models that write rows: four providers behind one `complete`, each reporting tokens and cost."""
+"""The models that write rows: six providers behind one `complete`, each reporting tokens and cost."""
 
 import os
 import json
+import shutil
+import tempfile
 import threading
+import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.request import Request, urlopen
@@ -15,6 +18,9 @@ if TYPE_CHECKING:
 TEACHERS = Registry("teacher")
 Message = dict[str, str]
 MILLION = 1_000_000
+CLI_LOCAL = {"command", "timeout", "cwd", "price"}  # where and how a command line tool runs: not what it answers
+CHATGPT_CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"  # the ChatGPT desktop app's copy
+CACHED_SHARE = 0.1  # what a cached input token costs against a fresh one on OpenAI's price list
 # USD per million tokens (input, output) for the models a config is likely to name; others need `price` in the params.
 PRICES: dict[str, tuple[float, float]] = {
     "claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-4-5": (1.0, 5.0),
@@ -141,6 +147,131 @@ class Claude(Teacher):
             text = "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
         prompt, generated = int(response.usage.input_tokens), int(response.usage.output_tokens)
         return Completion(text, prompt, generated, self.cost(prompt, generated))
+
+
+def run_cli(args: list[str], prompt: str, timeout: float, cwd: str | None) -> str:
+    """The standard output of a command line tool given `prompt` on its standard input; a non-zero exit is an error
+    carrying the end of its standard error."""
+    done = subprocess.run(args, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=cwd, check=False)  # noqa: S603 - list arguments
+    if done.returncode != 0:
+        raise RuntimeError(f"{args[0]} exited with {done.returncode}: {done.stderr.strip()[-500:]}")
+    return done.stdout
+
+
+def split_system(messages: list[Message]) -> tuple[str, str]:
+    """(system, prompt): the system messages joined, and the other turns joined, for tools that take one prompt."""
+    system = "\n\n".join(message["content"] for message in messages if message["role"] == "system")
+    prompt = "\n\n".join(message["content"] for message in messages if message["role"] != "system")
+    return system, prompt
+
+
+class CommandLineTeacher(Teacher):
+    """A model behind a command line tool that is logged in on its own (a subscription): no API key. The tool takes
+    no seed, temperature or token limit, so `max_tokens`, `temperature` and `seed` are not sent: a rerun relies on
+    the stage's cache, not on the model answering the same. `command` names the executable, `timeout` bounds a
+    call in seconds and `cwd` is where it runs: by default an empty directory of this teacher's own, because both
+    tools read instruction files, memory and settings keyed on the working directory (claude: CLAUDE.md and the
+    auto memory of that path; codex: AGENTS.md there and up to the git root), and the model must see the prompt
+    alone."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.workdir: tempfile.TemporaryDirectory[str] | None = None
+
+    def identity(self) -> dict[str, Any]:
+        return {"name": self.name, "model": self.model, **{k: v for k, v in self.params.items() if k not in CLI_LOCAL}}
+
+    def cwd(self) -> str:
+        if self.params.get("cwd"):
+            return str(self.params["cwd"])
+        if self.workdir is None:
+            self.workdir = tempfile.TemporaryDirectory(prefix="llmclick-teacher-")
+        return self.workdir.name
+
+    def run(self, args: list[str], prompt: str) -> str:
+        return run_cli(args, prompt, float(self.params.get("timeout", 600)), self.cwd())
+
+    def refuse_reasoning(self) -> None:
+        raise ValueError(f"the {self.name} teacher returns the answer only, not the reasoning that led to it; "
+                         "use a teacher whose raw reasoning is returned (ollama with think: true, an OpenAI-format server, local)")
+
+
+@TEACHERS.register("claude_cli")
+class ClaudeCLI(CommandLineTeacher):
+    """Claude Code (`claude -p`): one turn, no tools, no MCP servers, no skills, no settings or hooks, no session
+    file, the system prompt as given (the tool still adds its environment lines and the account's email); `model`
+    is an alias (opus, sonnet) or a full name, `effort` its effort level. The cost is what the tool reports at list
+    price, which the subscription covers; `price` in the params replaces it."""
+    name = "claude_cli"
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__({"model": "claude-opus-5-5", **params})
+
+    def complete(self, messages: list[Message], *, max_tokens: int, temperature: float, seed: int,
+                 reasoning: bool = False) -> Completion:
+        if reasoning:
+            self.refuse_reasoning()
+        system, prompt = split_system(messages)
+        args = [str(self.params.get("command", "claude")), "-p", "--output-format", "json", "--model", self.model, "--tools", "",
+                "--max-turns", "1", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
+                "--disable-slash-commands", "--no-chrome",  # --bare would skip the login
+                *(["--system-prompt", system] if system else []),
+                *(["--effort", str(self.params["effort"])] if self.params.get("effort") else [])]
+        payload = json.loads(self.run(args, prompt))
+        if payload.get("is_error") or payload.get("subtype") != "success":
+            raise RuntimeError(f"claude answered with {payload.get('subtype')!r}: {str(payload.get('result', ''))[:500]}")
+        usage = payload.get("usage") or {}
+        read = sum(int(usage.get(key, 0)) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        generated = int(usage.get("output_tokens", 0))
+        cost = self.cost(read, generated) if self.params.get("price") else float(payload.get("total_cost_usd", 0.0))
+        return Completion(str(payload.get("result", "")), read, generated, cost)
+
+
+def codex_command() -> str:
+    """`codex` on the PATH, else the copy the ChatGPT desktop app ships."""
+    return shutil.which("codex") or CHATGPT_CODEX
+
+
+@TEACHERS.register("codex_cli")
+class CodexCLI(CommandLineTeacher):
+    """OpenAI Codex (`codex exec`): the prompt on standard input, a read-only sandbox, approvals refused, no user
+    config, no session files, events as JSON lines. The tool has no system prompt flag, so the system prompt goes
+    before the prompt; `reasoning_effort` is passed as a config override. Its tools (a shell, web, agents) cannot
+    be switched off: the empty working directory and the sandbox bound what they reach. `command` defaults to
+    `codex` on the PATH, else the ChatGPT app's copy. The cost comes from `price` (USD per million tokens, input
+    and output) with cached input tokens at a tenth, else 0; the tool's own prompt is about 12k tokens a call,
+    mostly cached."""
+    name = "codex_cli"
+
+    def complete(self, messages: list[Message], *, max_tokens: int, temperature: float, seed: int,
+                 reasoning: bool = False) -> Completion:
+        if reasoning:
+            self.refuse_reasoning()
+        system, prompt = split_system(messages)
+        effort = self.params.get("reasoning_effort")
+        args = [str(self.params.get("command") or codex_command()), "exec", "--json", "--model", self.model, "--sandbox", "read-only",
+                "--skip-git-repo-check", "--ignore-user-config", "--ephemeral", "-c", 'approval_policy="never"',
+                *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), "-"]
+        answer, usage = "", {}  # type: str, dict[str, Any]
+        for line in self.run(args, f"{system}\n\n{prompt}" if system else prompt).splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            item = event.get("item") or {}
+            if event.get("type") == "item.completed" and item.get("type") == "agent_message":
+                answer = str(item.get("text", ""))
+            elif event.get("type") == "turn.completed":
+                usage = event.get("usage") or {}
+            elif event.get("type") in ("error", "turn.failed"):  # the tool still exits with 0
+                message = event.get("message") or (event.get("error") or {}).get("message", "")
+                raise RuntimeError(f"codex reported an error: {str(message)[:500]}")
+        read, cached = int(usage.get("input_tokens", 0)), int(usage.get("cached_input_tokens", 0))
+        generated = int(usage.get("output_tokens", 0))
+        cost = self.cost(read - cached, generated) + self.cost(cached, 0) * CACHED_SHARE
+        return Completion(answer, read, generated, cost)
 
 
 @TEACHERS.register("local")

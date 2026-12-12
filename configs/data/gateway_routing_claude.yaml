@@ -1,0 +1,153 @@
+# Rows for the gateway routing decision model (configs/llm/gateway_routing.yaml): Korean work requests, each with a
+# task label (one of eleven) and a complexity label (low, medium, high). This half is written by Claude and labelled
+# by GPT; configs/data/gateway_routing_gpt.yaml is the other half, the other way round, so neither model's
+# phrasing decides its own labels. Both run through the command line tools logged in on this machine
+# (`claude`, and `codex` from the PATH or the ChatGPT app's copy): no API keys, the subscriptions pay. Neither
+# tool takes a temperature, a seed or a token limit, so `prompts.temperature` and the `max_tokens` below are not sent.
+#
+# The seed's kind is the task label. The labeller answers every request three times with a JSON object: the task
+# label it sees, and 0, 1 or 2 points for each of five complexity signals. A request stays when the labeller's task
+# label equals the seed's; its complexity is the majority of the three sums (0-2 low, 3-5 medium, 6+ high).
+#
+# A row's state is the request alone, or its attachments (kind and size only) then a blank line, then the request:
+#   Attachments: spreadsheet (4200 tokens)
+#
+#   첨부한 3분기 매출 표에서 전분기보다 10% 넘게 줄어든 지점을 찾고, 원인 가설을 세 가지로 정리해 줘.
+# The gateway must build the state the same way when it asks the model. The first round takes one turn, no
+# conversation before it (the plan's scope).
+pipeline:
+  recipe: data_synthetic
+  name: gateway-routing-claude
+  seed: 20261211
+  output_dir: ./output
+
+teacher: {name: claude_cli, model: claude-opus-5-5}
+
+seeds:
+  - kind: instruction_following
+    values:
+      - "a simple message to write or rewrite under strict form rules: exact length, forbidden words, a fixed layout"
+      - "a short answer that must follow a format: a numbered list of exactly five, one sentence each, polite register"
+      - "filling a template or a fixed form with the facts the user gives"
+  - kind: reasoning
+    values:
+      - "deciding between options under given conditions, with the reasons laid out"
+      - "finding the cause of a problem from the symptoms described"
+      - "planning a sequence of steps with constraints: a schedule, a rollout, a negotiation"
+  - kind: coding
+    values:
+      - "writing a function, a script or a query for a described job"
+      - "fixing or explaining a piece of code the user pastes"
+      - "designing a small program or data pipeline from requirements"
+  - kind: doc_write
+    values:
+      - "writing a report, a proposal or a plan from notes or facts"
+      - "writing an email, a notice or an announcement to colleagues or customers"
+      - "writing meeting minutes or a status update from bullet points"
+  - kind: summarization
+    values:
+      - "shortening an attached document, article or thread to a few lines"
+      - "giving the key points of a long message or report"
+  - kind: extraction
+    values:
+      - "pulling names, dates, amounts or items out of an attached text into a list or table"
+      - "sorting items of a text into given categories"
+  - kind: closed_qa
+    values:
+      - "a question whose answer is inside the attached document or the pasted text"
+      - "checking whether an attached policy or contract says something specific"
+  - kind: open_qa
+    values:
+      - "a factual question answered from general knowledge, no document given"
+      - "an explanation of a concept, a term or how something works"
+  - kind: rewrite
+    values:
+      - "translating a text between Korean and another language"
+      - "polishing, shortening or changing the tone of a given text without changing its meaning"
+  - kind: data_analysis
+    values:
+      - "computing or comparing numbers in an attached table or pasted figures"
+      - "interpreting a trend, a difference or an anomaly in given data"
+  - kind: other
+    values:
+      - "small talk, a greeting or a personal remark to the assistant"
+      - "brainstorming ideas or names with no particular form or answer"
+      - "a request that fits none of the work tasks above"
+
+prompts:
+  generator: labelled_requests
+  per_seed: 7                       # 28 seeds x 7 calls x 10 requests: about 2,000 before verification
+  params:
+    n: 10
+    languages: [Korean]
+    history: [0]
+    attachments: [spreadsheet, document, pdf, slides, image, code]
+    labels: &task_labels
+      instruction_following: "내용은 단순하지만 형식, 분량, 금지 조건 같은 제약을 지키는 것이 성패를 가르는 요청"
+      reasoning: "주어진 조건에서 여러 단계를 이어 결론을 내야 하는 요청. 조건 판단, 원인 분석, 계획"
+      coding: "코드를 쓰거나 고치거나 설명하는 요청"
+      doc_write: "보고서, 메일, 공지문처럼 새 문서를 쓰는 요청"
+      summarization: "주어진 글을 줄이는 요청"
+      extraction: "주어진 글에서 항목을 뽑거나 정해진 범주로 분류하는 요청"
+      closed_qa: "함께 준 문서 안에서 답을 찾는 질의"
+      open_qa: "문서 없이 일반 지식으로 답하는 질의"
+      rewrite: "주어진 글을 번역하거나 다듬는 요청"
+      data_analysis: "표나 수치를 계산하고 해석하는 요청"
+      other: "위에 들지 않는 요청. 일반 대화, 아이디어 내기 포함"
+  max_tokens: 8000
+  temperature: 1.0
+
+respond:
+  teacher: {name: codex_cli, model: gpt-6.2-astra, reasoning_effort: low, price: [2.0, 10.0]}
+  answers_per_question: 3
+  max_tokens: 400
+  system: >-
+    You label requests a Korean assistant receives. The message may start with "Attachments:" (the kind and size of
+    the files attached) and then the request. Give exactly one task label: instruction_following (the content is
+    simple, keeping constraints of form, length or forbidden items decides success), reasoning (several steps from
+    given conditions to a conclusion: judging conditions, finding causes, planning), coding (writing, fixing or
+    explaining code), doc_write (a new document: a report, an email, a notice), summarization (shortening a given
+    text), extraction (pulling items out of a given text or sorting them into given classes), closed_qa (a question
+    answered from the attached or pasted text), open_qa (a question answered from general knowledge, no document),
+    rewrite (translating or polishing a given text), data_analysis (computing or interpreting figures in a table),
+    other (none of these: small talk, ideas). When labels overlap: a code deliverable is coding; processing a given
+    text is summarization, extraction, closed_qa or rewrite; figures are data_analysis; a new document is doc_write;
+    otherwise reasoning when the steps matter and instruction_following when the constraints matter. Then score
+    five complexity signals with 0, 1 or 2 points each. steps: 0 answered at once, 1 a known procedure or 2 to 4
+    elements combined, 2 a procedure to work out or 5 or more elements. knowledge: 0 common knowledge, 1 textbook
+    expertise, 2 narrow expertise such as terms of service, law or internal rules; for coding, general programming
+    knowledge is 0 and only a framework's internals or house rules score. context: 0 the request suffices, 1 one
+    attached document must be read, 2 a long document or several. constraints: 0 none or one, 1 two or three, 2
+    four or more. output: 0 a sentence or two or one value, 1 a paragraph to a page or one function, 2 several
+    pages or files. Answer from the text alone: do not run commands, read files or search. Reply with a JSON
+    object only:
+    {"task": "<label>", "complexity": {"steps": 0, "knowledge": 0, "context": 0, "constraints": 0, "output": 0}}
+
+verify:
+  schema_recipe: llm_decision_sft
+  reward: {name: exact_match}       # the labeller's task label equals the seed's
+  majority: exact                   # and the complexity label agrees with most of the request's three
+
+select:
+  assemble: decision
+  decision:
+    name: task
+    instructions: "이 요청은 어떤 종류의 작업인가?"
+    criteria: *task_labels
+  scored:
+    name: complexity
+    instructions: "이 요청을 처리하는 데 드는 복잡도는?"
+    criteria:
+      low: "한 번에 답이 나오고, 일반 상식으로 충분하며, 요청만 보면 되고, 제약이 거의 없고, 산출물이 짧다"
+      medium: "정해진 절차나 몇 가지 요소를 조합하고, 전문 지식이나 첨부 문서 하나가 필요하거나, 제약이 몇 개 있거나, 산출물이 한 단락에서 한 쪽이다"
+      high: "절차를 스스로 세워야 하거나 요소가 많고, 좁은 전문 지식이나 긴 문서 여러 개가 필요하거나, 제약이 많거나, 산출물이 여러 쪽이나 여러 파일이다"
+    signals:
+      steps: "0 한 번에 답이 나옴, 1 정해진 절차를 적용하거나 요소 2개에서 4개를 조합, 2 절차를 스스로 세워야 하거나 요소 5개 이상을 조합"
+      knowledge: "0 일반 상식, 1 교과서 수준의 전문 지식, 2 약관, 법규, 사내 규정처럼 좁은 전문 지식(coding 의 일반 프로그래밍 지식은 0)"
+      context: "0 요청만으로 충분, 1 첨부 문서 하나를 읽어야 함, 2 긴 문서나 여러 문서를 함께 읽어야 함"
+      constraints: "0 0개에서 1개, 1 2개에서 3개, 2 4개 이상"
+      output: "0 한두 문장이나 값 하나, 1 한 단락에서 한 쪽이나 함수 하나, 2 여러 쪽, 여러 파일"
+    thresholds: [3, 6]              # 0-2 low, 3-5 medium, 6-10 high; a draft the plan fixes with the design
+  dedup: {near: 0.75, ngram: 4}
+
+budget: {max_usd: 40}               # at list price (claude reports it, codex uses `price`): about 196 generation calls and 5,900 labels

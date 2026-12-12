@@ -44,7 +44,9 @@ class EvolveSettings(Section):
 
 
 class RespondSettings(Section):
-    added_keys: ClassVar[frozenset[str]] = frozenset({"keep_reasoning"})
+    added_keys: ClassVar[frozenset[str]] = frozenset({"keep_reasoning", "teacher"})
+    teacher: Keyed | None = Field(default=None, description="The model that answers; null: `teacher`. Another model family than the "
+                                                            "generator's checks the labels it wrote")
     answers_per_question: int = Field(default=1, ge=1)
     system: str | None = None
     max_tokens: int = Field(default=1024, ge=1)
@@ -85,11 +87,39 @@ class DecisionQuestion(Section):
     criteria: dict[str, str] = Field(min_length=2, description="Option -> what it means; the labels are these options")
 
 
+class ScoredQuestion(Section):
+    """A second question of a `decision` row, labelled by the responding teacher: it scores every signal from 0 to
+    `max_points`, and the label is the criterion whose threshold the sum reaches."""
+    name: str = Field(default="complexity", min_length=1, description="The question's key in the row's `questions`")
+    instructions: str = Field(min_length=1, description="What the decision model is asked about the state")
+    criteria: dict[str, str] = Field(min_length=2, description="Label -> what it means, from the lowest signal sum up")
+    signals: dict[str, str] = Field(min_length=1, description="Signal -> what its points mean; the teacher scores each one")
+    thresholds: list[int] = Field(description="The signal sums at which each label after the first starts, ascending")
+    max_points: int = Field(default=2, ge=1, description="The highest score of one signal")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "ScoredQuestion":
+        if len(self.thresholds) != len(self.criteria) - 1:
+            raise ValueError(f"{len(self.criteria)} criteria need {len(self.criteria) - 1} thresholds, got {len(self.thresholds)}")
+        if any(low >= high for low, high in zip(self.thresholds, self.thresholds[1:], strict=False)) or (self.thresholds and self.thresholds[0] < 1):
+            raise ValueError("thresholds must rise, starting above 0")
+        if self.thresholds and self.thresholds[-1] > len(self.signals) * self.max_points:
+            raise ValueError(f"the last threshold {self.thresholds[-1]} is above the highest sum {len(self.signals) * self.max_points}")
+        return self
+
+    def label(self, points: dict[str, int]) -> str:
+        """Pure: the label of a sum of signal points."""
+        total = sum(points.values())
+        return list(self.criteria)[sum(total >= threshold for threshold in self.thresholds)]
+
+
 class SelectSettings(Section):
-    added_keys: ClassVar[frozenset[str]] = frozenset({"kto_threshold"})
+    added_keys: ClassVar[frozenset[str]] = frozenset({"kto_threshold", "scored"})
     assemble: Literal["sft", "dpo", "grpo", "decision", "kto"] = "sft"
     decision: DecisionQuestion | None = Field(default=None, description="assemble: decision, or verify.schema_recipe: "
                                                                         "llm_decision_sft: the question every row asks")
+    scored: ScoredQuestion | None = Field(default=None, description="With `decision`: a second question, labelled by the signal "
+                                                                    "points the responding teacher gives in its JSON answer")
     dedup: DedupSettings = Field(default_factory=DedupSettings)
     leak: LeakSettings | None = None
     margin: float = Field(default=1.0, ge=0, description="dpo: the judge-score gap a chosen and rejected answer must have")
@@ -148,14 +178,18 @@ class SyntheticConfig(SeedConfig):
         if self.respond.keep_reasoning:
             if self.select.assemble != "sft":
                 raise ValueError("respond.keep_reasoning makes thinking SFT rows: it needs select.assemble: sft")
-            if self.teacher.name == "anthropic":
-                raise ValueError("the anthropic teacher returns summarized thinking only; keep_reasoning needs its raw reasoning")
+            if self.teacher.name in ("anthropic", "claude_cli", "codex_cli"):
+                raise ValueError(f"the {self.teacher.name} teacher returns no raw reasoning; keep_reasoning needs it")
             if self.teacher.name == "ollama" and not self.teacher.params.get("think"):
                 raise ValueError("respond.keep_reasoning with ollama needs the teacher's think: true")
         if self.select.assemble == "kto" and self.verify.judge is None:
             raise ValueError("kto rows are labelled by the judge's score: set verify.judge (and a min_score below select.kto_threshold)")
         if (self.select.assemble == "decision" or self.verify.schema_recipe == "llm_decision_sft") and self.select.decision is None:
             raise ValueError("decision rows need select.decision: the question, its instructions and the criteria of its options")
+        if self.select.scored is not None and self.select.decision is None:
+            raise ValueError("select.scored is a second question of a decision row: it needs select.decision")
+        if self.respond.teacher is not None:
+            TEACHERS.check(self.respond.teacher.name)
         return self
 
     def paths(self) -> list[str]:
