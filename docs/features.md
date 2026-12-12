@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| Last Updated | 2026-11-21 |
+| Last Updated | 2026-12-13 |
 
 > `Last Updated` 는 문서 내용이 실제로 바뀐 날만 적는다. 시각은 적지 않는다.
 
@@ -12,7 +12,7 @@
 
 YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. config 의 `pipeline.recipe` 가 레시피를 고르고, 레시피는 스테이지를 순서대로 실행하며 입력이 같은 스테이지는 다시 만들지 않는다(`core/pipeline_runner.py`). 레시피는 세 채널로 나뉜다: 학습 데이터를 만드는 `data`, 모델을 학습하고 검증하는 `modeling`, 학습된 모델을 채점하는 `evaluation`. 같은 실행을 CLI(`llmclick run`)와 HTTP Job API(`POST /api/jobs`) 두 입구로 쓴다.
 
-범위 밖: 학습된 모델을 서빙하는 추론 엔드포인트는 없다. 화면(프론트엔드)도 이 저장소의 코드에 없다.
+범위 밖: 학습된 모델을 서빙하는 추론 엔드포인트는 없다. 화면은 웨이크워드 녹음(`/recorder`) 하나뿐이다.
 
 엔드포인트의 요청, 응답, 재호출 동작은 [api_spec.md](api_spec.md) 에 있다.
 
@@ -53,6 +53,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `llm_simpo` | 기준 모델 없는 선호 최적화(SimPO): 토큰 평균 로그 확률 마진 | `llmclick run configs/llm/simpo.yaml`, `POST /api/jobs` | 구현됨 |
 | `tts_piper` | Piper(VITS) 음성 미세조정과 청취 검증 | `llmclick run configs/tts/piper_jarvis.yaml`, `POST /api/jobs` | 구현됨 |
 | `tts_qwen` | Qwen3-TTS 로 녹음 하나에서 음성 복제와 청취 검증 | `llmclick run configs/tts/qwen_jarvis.yaml`, `POST /api/jobs` | 구현됨 |
+| `wake_recording` | 한 사람의 목소리로 웨이크워드 학습용, 시험용 녹음을 모아 레시피 입력으로 내보낸다 | `llmclick serve` 의 `/recorder`, `/api/recordings/*` | 구현됨 |
 | `wakeword` | openWakeWord 검출기 학습과 스트리밍 테스트 | `llmclick run configs/wakeword/jarvis.yaml`, `POST /api/jobs` | 구현됨 |
 
 ---
@@ -1080,6 +1081,64 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 ---
 
+### wake_recording: 웨이크워드 녹음
+
+**설명**: 로컬 화면이 읽을 낱말을 보여주고, 에이전트가 웨이크워드를 들을 때와 같은 마이크 설정으로 녹음을 받아 `RECORDINGS_DIR`(기본 `./recordings`, git 제외)에 둔다. 녹음을 학습용과 시험용으로 나눠 `wakeword`, `evaluation_wakeword` 의 입력으로 내보낸다.
+
+**진입점**: `configs/recording/wake.yaml` 을 `recordings/plan.yaml` 로 복사해 고치고 `llmclick serve`, 같은 컴퓨터의 `http://localhost:8000/recorder`.
+
+**입력과 결과**
+
+| 입력 | 결과 |
+|---|---|
+| 이름, 비슷한 말(화면은 2초 고정, API 는 0.3초에서 4초) | `takes/<id>-<sha256 12자>.wav` 와 `<id>.json` |
+| 일상 대화, 배경음(60초 조각, 2초보다 짧은 끝은 버림) | 같음 |
+| 무음, 잘림, 길이나 형식 오류, 계획에 없는 문장 | 저장하지 않고 이유(422). 4MB 초과는 413 |
+| 같은 id 와 같은 녹음 | 처음 결과 그대로. 다른 녹음이면 409 |
+| 이미 다른 용도로 녹음한 날 | 409 |
+| 지우기 | 204. 없는 id 도 204 |
+| 내보내기 | `export/<내용 해시>/{train,test}/`. 같은 녹음과 계획이면 같은 폴더 |
+
+내보낸 폴더의 구성:
+
+| 경로 | 내용 |
+|---|---|
+| `<용도>/<낱말>/positive.jsonl` | 그 낱말. 말 앞뒤 무음을 잘랐다(레시피는 녹음의 끝을 낱말의 끝으로 본다) |
+| `<용도>/<낱말>/negative.jsonl` | 다른 낱말, 모든 비슷한 말, 학습용이면 대화를 2초로 나눈 조각 |
+| `test/conversation/`, `<용도>/background/` | 나누지 않은 WAV. `ambient`, `noise`, `background` 에 쓴다 |
+
+**처리 흐름**: `recorder.js` 가 PCM 을 WAV 로 올리고, `recording_channel` 이 크기를 제한하고 날짜를 주입하고, `RecordingService` 가 판정하고, `RecordingStore` 가 WAV 다음 JSON 순으로 저장한다.
+
+**구현 파일**
+
+| 파일 | 층 | 역할 |
+|---|---|---|
+| `core/web/recorder/index.html` | ui | 녹음 화면 |
+| `core/web/recorder/recorder.js` | ui | 마이크, 녹음 순서, 업로드 |
+| `core/web/recorder/capture-worklet.js` | ui | 16kHz PCM 캡처 |
+| `core/api/routers/recording_channel.py` | api | 계획, 저장, 재생, 삭제, 내보내기 |
+| `core/api/access_guard.py` | api | `local_page`: localhost 와 같은 Origin 만 |
+| `data/recording/__init__.py` | package | 녹음 패키지 |
+| `data/recording/recording_service.py` | service | 품질 판정, 진행, 무음 자르기, 내보내기 |
+| `data/recording/recording_store.py` | repository | WAV, 메타데이터, 계획 |
+| `data/recording/recording_schema.py` | schema | 계획, 녹음, 결과 모델 |
+
+**테스트**
+
+| 종류 | 파일 |
+|---|---|
+| 단위 | `tests/unit/test_wake_recording_recording_service.py` |
+| 단위 | `tests/unit/test_wake_recording_recording_store.py` |
+| 통합 | `tests/integ/test_wake_recording.py`(내보낸 것으로 학습과 평가까지) |
+
+**제약과 미구현**:
+- 에이전트 쪽 마이크 설정이 바뀌면 `recorder.js` 의 `AUDIO` 도 맞춘다. 브라우저는 블루투스 코덱을 알려주지 않아 장치 이름과 트랙 샘플레이트만 남긴다.
+- 무음 자르기는 음량으로 한다. 시끄러운 곳에서는 낱말 앞뒤가 남을 수 있어 `touches_edge` 로 알린다.
+- 녹음을 지워도 이미 내보낸 폴더의 사본은 남는다.
+- 본인 외 목소리를 가려내지 않는다. Docker 는 `recordings/` 를 마운트하지 않으므로 로컬에서 `uv run llmclick serve` 로 쓴다.
+
+---
+
 ### wakeword: 웨이크워드 검출기 학습
 
 **설명**: 문구 녹음과 그 밖의 녹음을 잡음 섞인 창으로 잘라 openWakeWord 의 고정 특징으로 바꾸고, 작은 DNN 검출기를 학습해 ONNX 로 내보낸 뒤, 잡음 속 보류 녹음 스트림과 "문구 뒤 명령" 시나리오로 검증한다. 창의 무작위성은 시드와 녹음에서 나와 재실행해도 같은 파일이 된다.
@@ -1100,7 +1159,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 |---|---|---|
 | `modeling/wakeword/__init__.py` | package | 웨이크워드 패밀리 |
 | `modeling/wakeword/wakeword_pipeline.py` | pipeline | `WakewordPipeline` 등록 |
-| `modeling/wakeword/wakeword_config.py` | config | `WakewordConfig`: 문구, 녹음, 증강, 검출기, 스트리밍 테스트 |
+| `modeling/wakeword/wakeword_config.py` | config | `WakewordConfig`: 문구, 별칭(`aliases`), 녹음, 증강, 검출기, 스트리밍 테스트 |
 | `modeling/wakeword/wakeword_stages.py` | stage | `data`, `features`, `train`, `validate` 스테이지와 스트림 판정(`evaluation_wakeword` 도 재사용) |
 | `modeling/wakeword/feature_embedder.py` | model | openWakeWord 고정 전처리: 16kHz 오디오를 80ms 마다 96차원 임베딩으로 |
 | `modeling/wakeword/wakeword_detector.py` | model | DNN 검출기 학습과 ONNX 내보내기 |
@@ -1109,10 +1168,12 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 | 종류 | 파일 |
 |---|---|
+| 단위 | `tests/unit/test_wakeword_wakeword_config.py` |
 | 단위 | `tests/unit/test_wakeword_wakeword_detector.py` |
 | 통합 | `tests/integ/test_wakeword.py` |
 
 **제약과 미구현**:
+- 긍정 녹음의 `text` 는 `phrase` 나 `aliases` 중 하나여야 하고, 부정 녹음은 어느 것도 말하면 안 된다. 본인 목소리로 학습하는 예시는 `configs/wakeword/personal.yaml`.
 - `augment.snr`, `augment.gain` 은 `[low, high]` 범위여야 한다(`modeling/wakeword/wakeword_config.py`).
 - `# ponytail:` ONNX 내보내기에 torch 2.9 부터 deprecated 인 TorchScript exporter 를 쓴다. torch 가 지우면 `dynamo=True` 로 옮긴다(`modeling/wakeword/wakeword_detector.py`).
 - `# ponytail:` 배경 파일 전부를 16kHz 로 메모리에 올린다. 잡음셋이 GB 단위가 되면 디스크에서 스트리밍한다(`modeling/wakeword/wakeword_stages.py`).

@@ -36,3 +36,6 @@ output/
 # llama.cpp source fetched by environment/llama_cpp/setup.sh
 /environment/llama_cpp/llama.cpp/
 /environment/llama_cpp/llama.cpp.tmp/
+
+# the wake word recorder's takes and plan: a person's voice
+/recordings/

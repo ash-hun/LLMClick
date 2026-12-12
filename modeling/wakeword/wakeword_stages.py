@@ -114,11 +114,13 @@ class ClipsStage(Stage[WakewordConfig]):
     def identity(self) -> Any:
         data = self.config.data
         sources = [*data.positive, *data.negative]
+        # appended only when set, so experiments from before the key keep their fingerprint
+        aliases = [self.config.aliases] if self.config.aliases else []
         return [self.config.seed, self.config.phrase, keyed_identity(sources), data.validation, audio_file.signatures(sources),
-                [directory_signature(Path(path)) for path in data.background]]
+                [directory_signature(Path(path)) for path in data.background], *aliases]
 
     def rows(self, sources: list[Keyed], label: int) -> list[dict[str, Any]]:
-        phrase = words(self.config.phrase)
+        phrases = [words(text) for text in (self.config.phrase, *self.config.aliases)]
         rows: list[dict[str, Any]] = []
         for index, source in enumerate(sources):
             for number, row, path in audio_file.recordings(source):
@@ -126,9 +128,9 @@ class ClipsStage(Stage[WakewordConfig]):
                     raise ValueError(f"{source.name} row {number}: no audio file at {row.get('audio')!r} under "
                                      f"{audio_file.audio_root(source)}")
                 said = words(str(row.get("text") or ""))
-                if label and said and said != phrase:
+                if label and said and said not in phrases:
                     raise ValueError(f"{source.name} row {number} says {row['text']!r}, not the phrase {self.config.phrase!r}")
-                if not label and contains(said, phrase):
+                if not label and any(contains(said, phrase) for phrase in phrases):
                     raise ValueError(f"negative {source.name} row {number} says the phrase: {row['text']!r}")
                 rows.append({"audio": str(path), "label": label, "source": index, "text": row.get("text")})
         return rows

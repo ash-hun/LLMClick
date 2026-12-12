@@ -1,7 +1,7 @@
 """Config of `wakeword`: the phrase, its recordings and the others, the augmentation, the detector and the streaming test."""
 
 import re
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import Field, model_validator
 
@@ -45,7 +45,11 @@ class WakewordValidation(ValidationConfig):
 
 
 class WakewordConfig(ModelingConfig):
+    added_keys: ClassVar[frozenset[str]] = frozenset({"aliases"})
+
     phrase: str = Field(min_length=1, description="What wakes the agent, e.g. 'Jarvis, wake up'; names the model file")
+    aliases: list[str] = Field(default_factory=list, description="Other spellings of the phrase that `text` may carry, "
+                                                                 "e.g. its Korean reading: a positive in one, a negative in none")
     data: WakewordData
     augment: AugmentConfig = Field(default_factory=AugmentConfig)
     training: WakewordTraining = Field(default_factory=WakewordTraining)
@@ -54,6 +58,10 @@ class WakewordConfig(ModelingConfig):
     @model_validator(mode="after")
     def _registered(self) -> "WakewordConfig":
         from modeling.tuning.row_sources import SOURCES
+        from modeling.tts.asr_listener import words
+        for alias in self.aliases:
+            if not words(alias):
+                raise ValueError(f"aliases: {alias!r} has no words")
         SOURCES.check(*(source.name for source in [*self.data.positive, *self.data.negative]))
         for name, (low, high) in (("augment.snr", self.augment.snr), ("augment.gain", self.augment.gain)):
             if low > high:

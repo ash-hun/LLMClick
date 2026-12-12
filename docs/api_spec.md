@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| Last Updated | 2026-10-11 |
+| Last Updated | 2026-12-13 |
 | Base URL | `http://localhost:8000` |
 | 데이터 포맷 | JSON (UTF-8) |
 | 인증 | `API_TOKEN` 이 설정되면 `/api/*` 전부 `Authorization: Bearer <token>`, 비어 있으면 없음 |
@@ -25,6 +25,11 @@
    - [DELETE /api/jobs/{job_id}](#delete-apijobsjob_id)
    - [GET /api/evaluations](#get-apievaluations)
    - [GET /api/evaluations/{experiment}](#get-apievaluationsexperiment)
+   - [GET /api/recordings/plan](#get-apirecordingsplan)
+   - [POST /api/recordings/export](#post-apirecordingsexport)
+   - [PUT /api/recordings/{take_id}](#put-apirecordingstake_id)
+   - [GET /api/recordings/{take_id}/audio](#get-apirecordingstake_idaudio)
+   - [DELETE /api/recordings/{take_id}](#delete-apirecordingstake_id)
    - [GET /api/system/recipes](#get-apisystemrecipes)
    - [GET /health](#get-health)
 4. [데이터 모델](#데이터-모델)
@@ -536,6 +541,281 @@ $ curl -s http://localhost:8000/api/evaluations/nope
 #### 특이사항
 
 **재호출** — 상태를 바꾸지 않음.
+
+---
+
+### GET /api/recordings/plan
+
+녹음 계획과 진행.
+
+#### Endpoint
+
+```
+GET /api/recordings/plan
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer. `Host` 가 localhost 여야 하고 `Origin` 이 있으면 이 서버여야 한다(아니면 403) |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+없음.
+
+#### Response Body
+
+`PlanStatus`: `words`(`id`, `phrase`, `spoken`, `near`), `scenes`, `progress`(`kind`, `split`, `word`, `done`, `goal`, `next_text`. 긴 녹음의 단위는 분).
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상 | PlanStatus |
+| `404` | `plan.yaml` 없음 | `{"detail": "..."}` |
+| `422` | 계획이 틀림(부정 문장이 다른 낱말을 말함 등) | `{"detail": "..."}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s http://localhost:8000/api/recordings/plan
+```
+
+#### 특이사항
+
+**재호출**: 상태를 바꾸지 않는다.
+
+---
+
+### POST /api/recordings/export
+
+녹음을 학습용, 시험용 행으로 내보낸다.
+
+#### Endpoint
+
+```
+POST /api/recordings/export
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `POST` |
+| 인증 | `API_TOKEN` 설정 시 Bearer. `Host` 가 localhost 여야 하고 `Origin` 이 있으면 이 서버여야 한다(아니면 403) |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+없음.
+
+#### Response Body
+
+`ExportSummary`: `directory`, `takes`, `words`.
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상 | ExportSummary |
+| `404` | `plan.yaml` 없음 | `{"detail": "..."}` |
+| `409` | 저장한 WAV 가 나중에 바뀜 | `{"detail": "..."}` |
+| `422` | 녹음이 없음 | `{"detail": "..."}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s -X POST http://localhost:8000/api/recordings/export
+```
+
+#### 특이사항
+
+**재호출**: 녹음과 계획이 같으면 같은 폴더를 돌려주고 다시 쓰지 않는다.
+
+---
+
+### PUT /api/recordings/{take_id}
+
+녹음 하나를 저장한다.
+
+#### Endpoint
+
+```
+PUT /api/recordings/{take_id}
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `PUT` |
+| 인증 | `API_TOKEN` 설정 시 Bearer. `Host` 가 localhost 여야 하고 `Origin` 이 있으면 이 서버여야 한다(아니면 403) |
+| 요청 Content-Type | `audio/wav` |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+16kHz 모노 16비트 WAV. 4MB 이하.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `take_id` | path | string | 예 | 없음 | 16진수 32자. 화면이 만든다 |
+| `kind` | query | string | 예 | 없음 | `word`, `near`, `conversation`, `background` |
+| `split` | query | string | 예 | 없음 | `train`, `test` |
+| `scene` | query | string | 예 | 없음 | 계획의 환경 하나 |
+| `word` | query | string | 아니오 | null | 계획의 낱말 id. `word`, `near` 에 필요 |
+| `text` | query | string | 아니오 | `""` | 계획의 문장. `word`, `near` 에 필요 |
+| `device` | query | string | 아니오 | `""` | 마이크 이름 |
+| `track_rate` | query | int | 아니오 | null | 브라우저가 알려준 샘플레이트 |
+| `echo_cancellation`, `noise_suppression`, `auto_gain` | query | bool | 아니오 | null | 브라우저가 알려준 마이크 설정 |
+
+#### Response Body
+
+`Take`: 보낸 항목에 `id`, `day`(서버 날짜), `sha256`, `seconds`, `peak`(0 에서 1), `touches_edge`(말이 앞뒤 끝에 닿음)를 더한 것.
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 저장했거나 이미 있음 | Take |
+| `404` | `plan.yaml` 없음 | `{"detail": "..."}` |
+| `409` | 같은 id 의 다른 녹음, 또는 그날 다른 용도의 녹음이 있음 | `{"detail": "..."}` |
+| `413` | 4MB 초과 | `{"detail": "..."}` |
+| `422` | 형식, 길이, 무음, 잘림, 계획에 없는 문장 | `{"detail": "..."}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s -X PUT 'http://localhost:8000/api/recordings/00000000000000000000000000000001?kind=background&split=train&scene=room' -H 'Content-Type: audio/wav' --data-binary @room.wav
+```
+
+#### 특이사항
+
+**재호출**: 같은 id 와 같은 녹음이면 처음 저장한 결과를 돌려준다. 날짜가 바뀌어도 같다.
+
+---
+
+### GET /api/recordings/{take_id}/audio
+
+저장한 녹음을 듣는다.
+
+#### Endpoint
+
+```
+GET /api/recordings/{take_id}/audio
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer. `Host` 가 localhost 여야 하고 `Origin` 이 있으면 이 서버여야 한다(아니면 403) |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `audio/wav` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `take_id` | path | string | 예 | 없음 | 16진수 32자. 화면이 만든다 |
+
+#### Response Body
+
+WAV. `Cache-Control: no-store`.
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상 | WAV |
+| `404` | 없음 | `{"detail": "..."}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s http://localhost:8000/api/recordings/00000000000000000000000000000001/audio -o take.wav
+```
+
+#### 특이사항
+
+**재호출**: 상태를 바꾸지 않는다.
+
+---
+
+### DELETE /api/recordings/{take_id}
+
+녹음 하나를 지운다. 이미 내보낸 사본은 남는다.
+
+#### Endpoint
+
+```
+DELETE /api/recordings/{take_id}
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `DELETE` |
+| 인증 | `API_TOKEN` 설정 시 Bearer. `Host` 가 localhost 여야 하고 `Origin` 이 있으면 이 서버여야 한다(아니면 403) |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | 없음 |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `take_id` | path | string | 예 | 없음 | 16진수 32자. 화면이 만든다 |
+
+#### Response Body
+
+없음.
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `204` | 지웠거나 원래 없음 | 없음 |
+| `422` | id 형식 오류 | `{"detail": "..."}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s -X DELETE http://localhost:8000/api/recordings/00000000000000000000000000000001
+```
+
+#### 특이사항
+
+**재호출**: 없는 id 도 204.
 
 ---
 

@@ -1,0 +1,11 @@
+# The wake word recorder's plan: copy it to recordings/plan.yaml (git ignores that directory), edit it, then run
+# `uv run llmclick serve` and open http://localhost:8000/recorder with the microphone the wake word will hear.
+# Test takes are refused on a day that already has training takes, and the other way round.
+words:
+  - {id: jarvis, phrase: Jarvis, spoken: [자비스, Jarvis], near: [자리 있어, 서비스, 자비로]}
+  - {id: nova, phrase: Nova, spoken: [노바, Nova], near: [너 봐, 노래, 노란]}
+scenes: [quiet room, street, cafe, music playing]
+word_takes: {train: 150, test: 50}              # of each word
+near_takes: {train: 50, test: 20}               # of each word's near misses together
+conversation_minutes: {train: 60, test: 60}
+background_minutes: {train: 30, test: 10}
