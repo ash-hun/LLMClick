@@ -16,7 +16,21 @@ def test_summary_arithmetic() -> None:
     assert summary["accuracy"] == 0.5 and summary["think_tokens"] == 3 and summary["closed"] == 0.5
     assert summary["seconds_p50"] == 0.3 and summary["by_tier"]["easy"]["chance"] == pytest.approx(0.375)
     assert summary["by_tier"]["easy"]["corrected"] == pytest.approx((0.5 - 0.375) / 0.625)
-    assert summarize([]) == {}
+    assert summarize([]) == {} and "by_question" not in summary
+
+
+def test_several_questions_are_summarized_each_with_their_labels() -> None:
+    base = {"p_label": 0.5, "confidence": 0.5, "think_tokens": 0, "closed": True, "seconds": 0.1}
+    records = [{**base, "question": "task", "options": 3, "option": "coding", "predicted_option": "coding", "correct": True},
+               {**base, "question": "task", "options": 3, "option": "coding", "predicted_option": "other", "correct": False},
+               {**base, "question": "task", "options": 3, "option": "other", "predicted_option": "other", "correct": True},
+               {**base, "question": "complexity", "options": 2, "option": "low", "predicted_option": "low", "correct": True}]
+    by_question = summarize(records)["by_question"]
+    assert set(by_question) == {"task", "complexity"} and by_question["task"]["accuracy"] == pytest.approx(2 / 3)
+    assert by_question["task"]["chance"] == pytest.approx(1 / 3) and by_question["complexity"]["questions"] == 1
+    labels = by_question["task"]["by_label"]
+    assert labels["coding"] == {"questions": 2, "recall": 0.5, "precision": 1.0}
+    assert labels["other"] == {"questions": 1, "recall": 1.0, "precision": 0.5}
 
 
 def test_jevbench_tiers_are_downloaded_once_into_the_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

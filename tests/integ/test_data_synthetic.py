@@ -213,7 +213,7 @@ def test_kept_reasoning_becomes_the_sft_rows_reasoning_content(tmp_path: Path) -
     plain = config(tmp_path, respond={"answers_per_question": 1})
     assert "keep_reasoning" not in pipeline_runner.build(plain).config.respond.model_dump()
     assert pipeline_runner.build(plain).fingerprint("respond") != pipeline_runner.build(body).fingerprint("respond")
-    for teacher, select, message in (({"name": "anthropic"}, {"assemble": "sft"}, "summarized thinking"),
+    for teacher, select, message in (({"name": "anthropic"}, {"assemble": "sft"}, "no raw reasoning"),
                                      ({"name": "ollama", "model": "m"}, {"assemble": "sft"}, "think: true"),
                                      ({"name": "fake"}, {"assemble": "dpo"}, "select.assemble: sft")):
         with pytest.raises(ValueError, match=message):

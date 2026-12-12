@@ -30,6 +30,7 @@ class Item:
     options: list[str]
     target: list[float]
     label: int
+    keys: list[str]  # the options' names: a choice's criteria keys, no and yes, a score's indices
 
 
 def text(value: Any) -> str:
@@ -63,7 +64,7 @@ def item(key: str, state: Any, question: dict[str, Any], label: Any, target: Any
         distribution = [m / sum(mass) for m in mass]
     else:
         distribution = [float(i == index) for i in range(len(options))]
-    return Item(key, text(state), text(question.get("instructions")), options, distribution, index)
+    return Item(key, text(state), text(question.get("instructions")), options, distribution, index, keys)
 
 
 def items(row: Row) -> list[Item]:
@@ -197,8 +198,14 @@ class DecisionMethod(LLMMethod):
         confidence, predicted = probabilities.max(dim=-1)
         correct = (predicted == labels).float()
         nll = -torch.log(probabilities[torch.arange(len(entries)), labels].clamp(min=1e-12))
-        return {"accuracy": float(correct.mean()), "nll": float(nll.mean()),
-                "ece": expected_calibration_error(confidence.tolist(), correct.tolist())}
+        metrics = {"accuracy": float(correct.mean()), "nll": float(nll.mean()),
+                   "ece": expected_calibration_error(confidence.tolist(), correct.tolist())}
+        keys = sorted({entry.key for entry in entries})
+        if len(keys) > 1:  # records asking several questions: the accuracy of each, so a bound can name one
+            for key in keys:
+                own = torch.tensor([entry.key == key for entry in entries], device=scores.device)
+                metrics[f"accuracy/{key}"] = float(correct[own].mean())
+        return metrics
 
     def prepare(self, backbone: LLMBackbone, rows: list[Row], workdir: Path, progress: Progress) -> list[Row]:
         """The same for every decision method, so none can forget a step `finish` relies on: keep calibration rows

@@ -35,7 +35,7 @@ what is already built, shows progress, and never hands on a trained model that h
 | Evaluation | `evaluation_decision` | nothing: a decision checkpoint on Jev rows or the JevBench tiers, without and with reasoning; accuracy, NLL, ECE, per tier, latency | the experiment's (decision) |
 | Evaluation | `evaluation_embedding` | nothing: an embedding checkpoint on MTEB tasks (mteb), one cached stage per task | the experiment's (embedding) |
 | Evaluation | `evaluation_wakeword` | nothing: a wake word detector on recordings and hours of audio it never heard; miss rate per noise condition, false accepts per hour, the threshold sweep | the experiment's (wake word) |
-| Data | `data_synthetic` | nothing: rows for the recipes above from seeds through a teacher model (seeds, prompts, evolve, respond, verify, select) | teachers: anthropic, openai, ollama, local |
+| Data | `data_synthetic` | nothing: rows for the recipes above from seeds through a teacher model (seeds, prompts, evolve, respond, verify, select) | teachers: anthropic, openai, ollama, local, claude_cli and codex_cli (the logged-in command line tools, no API key) |
 | Data | `data_speech` | nothing: a Piper training set from seeds: texts (a teacher, or the seeds as they are) read by a Piper voice, checked by Whisper | voice: any Piper `.onnx`, one speaker or many |
 
 The decision recipes follow the Jev request format. The readout head and one-pass training follow
@@ -211,13 +211,16 @@ the same job, and `docs/api_spec.md` describes every endpoint.
 | `llm/decision_readout.yaml` | one-pass decision model: full fine-tuning, readout head (Jev, jeff) |
 | `llm/decision_pointer.yaml` | reasoning decision model, stage 1: LoRA, pointer head, reasoning chains as context (Jeeves SFT) |
 | `llm/decision_cispo.yaml` | reasoning decision model, stage 2: CISPO from the stage-1 checkpoint |
+| `llm/gateway_routing.yaml` | the gateway routing model: task label (eleven) and complexity (three) of a Korean work request in one pass, readout head on Qwen3.5-0.8B, from the two `data/gateway_routing_*.yaml` experiments |
 | `embedding/contrastive.yaml` | contrastive learning of Qwen3-Embedding-0.6B |
 | `evaluation/custom.yaml` | the `llm/sft.yaml` experiment's validated checkpoint scored on the sample rows |
 | `evaluation/benchmark.yaml` | the same checkpoint on the `small_general` preset plus KMMLU, 100 items each (needs `uv sync --extra eval`) |
 | `evaluation/compare.yaml` | base model against the trained checkpoint on the preset and the sample rows, with a four-axis chart |
 | `evaluation/decision.yaml` | the `llm/decision_pointer.yaml` checkpoint on the JevBench tiers, without and with reasoning |
+| `evaluation/gateway_routing.yaml` | the gateway routing model on 330 requests written and labelled by hand (local), one at a time; accuracy per question and recall per label |
 | `evaluation/embedding.yaml` | the `embedding/contrastive.yaml` checkpoint on three MTEB tasks (needs `uv sync --extra eval`) |
 | `data/synthetic.yaml` | Korean conversation rows for `llm_sft` from four topic seeds through a local Ollama model, evolved, judged, deduplicated |
+| `data/gateway_routing_claude.yaml`, `data/gateway_routing_gpt.yaml` | two-question decision rows for the gateway routing model: Korean work requests with attachments, written by one model family and labelled (task, and complexity from five scored signals) by the other, through the `claude` and `codex` command line tools logged in on the machine |
 | `data/speech.yaml` | a Piper training set: assistant lines written by a local Ollama model, read by the `jgkawell/jarvis` high voice, checked by Whisper (needs `environment/piper/setup.sh`) |
 | `tts/piper_jarvis.yaml` | fine-tuning from the `jgkawell/jarvis` high checkpoint on that set, with the agent's nine read-backs; replace `<hash>` with the `data/speech.yaml` experiment's |
 | `tts/qwen_jarvis.yaml` | the Jarvis voice cloned by Qwen3-TTS 1.7B from the most natural clip of that set, with the same read-backs (needs Apple silicon and `environment/qwen/setup.sh`) |
@@ -315,7 +318,7 @@ LLMClick/
 │       ├── wakeword_detector.py  #     the DNN head: trained with torch, exported and scored in ONNX
 │       └── wakeword_config.py wakeword_stages.py wakeword_pipeline.py
 ├── data/                         # Data channel: seeds -> prompts -> evolve -> respond -> verify -> select (data_synthetic)
-│   ├── teacher_client.py         #   anthropic, openai, ollama, local behind one complete()
+│   ├── teacher_client.py         #   anthropic, openai, ollama, local, claude_cli, codex_cli behind one complete()
 │   ├── *_stage.py row_store.py   #   one module per stage; row_store.py: natural keys, atomic files, per-item caches
 │   └── speech/                   #   data_speech: synthesize, verify, select after the shared seeds and prompts
 ├── evaluation/                   # Evaluation channel: config -> scores of a trained model, report.json
@@ -437,7 +440,7 @@ pipeline:
 | `llm_grpo` | `prompt` + what the reward reads (`answer`) | `reward` (greedy completion) |
 | `llm_on_policy_distillation` | `prompt` | `teacher_logp` (teacher's mean token log-probability of the greedy answer), `reverse_kl` (student minus teacher on those tokens) |
 | `llm_multi_teacher_on_policy_distillation` | `prompt`, `domain` (+ the reward's keys) | `teacher_logp`, `reverse_kl`, both also per domain (`reverse_kl/<domain>`), `reward` (mean reward of the greedy answers, with `method.reward`) |
-| `llm_decision_sft` | `state`, `questions` (Jev records) or `state`, `question`, `label` (one question per row) | `accuracy`, `nll`, `ece` |
+| `llm_decision_sft` | `state`, `questions` (Jev records) or `state`, `question`, `label` (one question per row) | `accuracy`, `nll`, `ece`, and `accuracy/<question key>` when the records ask several questions |
 | `llm_decision_cispo` | same | `accuracy`, `nll`, `ece`, `think_accuracy` (after reasoning) |
 | `embedding_contrastive` | `query`, `positive`, `negative`? | `accuracy` (positive ranked first), `mrr` |
 | `tts_piper` | `audio` (a WAV file), `text` | `wer` (Whisper on the voice), `reference_wer` (Whisper on the recordings), `duration_ratio`, `phrase_wer` (the worst-heard fixed reply), `utmos` and `dnsmos_sig`, `dnsmos_bak`, `dnsmos_ovrl` (how clean the voice sounds), `speaker_similarity` (whose voice it is); `reference_` and `phrase_` for the recordings and the replies |
@@ -498,7 +501,9 @@ that beat their group's mean. The head's loss after reasoning and without reason
 answer keeps working.
 
 Both keep `method.calibration` of the training records aside, fit one temperature on them when training ends and
-store it with the head (`head.json` in the checkpoint); validation reports calibrated `accuracy`, `nll` and `ece`.
+store it with the head (`head.json` in the checkpoint); validation reports calibrated `accuracy`, `nll` and `ece`,
+and `accuracy/<question key>` for each question when the records ask several, so a bound can name one of them
+(`configs/llm/gateway_routing.yaml` asks for the task label and the complexity of a request and bounds the first).
 The training unit is the question: `training.batch_size` counts questions, however many a record holds, and CISPO
 forwards `batch_size` x `group_size` sequences per step.
 
