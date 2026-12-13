@@ -68,6 +68,20 @@ def test_gradients_reach_backbone_and_head(tiny_model: Path) -> None:
     assert float(loss.detach()) < 0.1 and method.metrics["accuracy"] == 1.0
 
 
+def test_records_with_several_questions_report_the_accuracy_of_each(tiny_model: Path) -> None:
+    loaded = backbone(tiny_model, "pointer")
+    method = DecisionSFT(DecisionSFT.Config(), TrainingConfig(max_length=250))
+    entries = items(ROWS[0])  # free_shipping (no, yes), tier (bronze, silver, gold), lateness (0, 1, 2)
+    assert [entry.keys for entry in entries] == [["false", "true"], ["bronze", "silver", "gold"], ["0", "1", "2"]]
+    scores = torch.full((3, 3), -1e9)
+    scores[0, entries[0].label], scores[1, entries[1].label], scores[2, (entries[2].label + 1) % 3] = 1.0, 1.0, 1.0
+    metrics = method.measured(loaded, scores, entries)
+    assert metrics["accuracy"] == pytest.approx(2 / 3)
+    assert (metrics["accuracy/free_shipping"], metrics["accuracy/tier"], metrics["accuracy/lateness"]) == (1.0, 1.0, 0.0)
+    single = method.measured(loaded, scores[:1], entries[:1])
+    assert not any(key.startswith("accuracy/") for key in single)
+
+
 def test_expected_calibration_error() -> None:
     assert expected_calibration_error([0.9, 0.9, 0.9, 0.9], [1, 1, 1, 0]) == pytest.approx(0.15)
     assert expected_calibration_error([1.0, 0.5], [1, 0]) == pytest.approx(0.25)

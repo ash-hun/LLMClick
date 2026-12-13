@@ -19,15 +19,22 @@ class Keyed(BaseModel):
         return dict(self.model_extra or {})
 
 
-def local_paths(entries: list[Keyed], keys: tuple[str, ...] = ("path",)) -> list[str]:
+FILE_KEYS = ("path", "config")  # params of a registry entry that name a local file it reads
+
+
+def local_paths(entries: list[Keyed], keys: tuple[str, ...] = FILE_KEYS) -> list[str]:
     """The local files and directories registry entries read, for a config's `paths()` (the API's confinement)."""
     return [str(path) for entry in entries for key in keys if (path := entry.params.get(key)) is not None]
 
 
 def keyed_identity(entries: list[Keyed]) -> list[Any]:
     """Registry entries plus the content of any local file they read, so an edited file is a new input."""
-    return [[entry.model_dump(mode="json"), sha256_file(Path(path)) if (path := entry.params.get("path"))
-             and Path(path).is_file() else None] for entry in entries]
+    def content(entry: Keyed, key: str) -> str | None:
+        path = entry.params.get(key)
+        return sha256_file(Path(path)) if path and Path(path).is_file() else None
+
+    return [[entry.model_dump(mode="json"), content(entry, "path"), *([content(entry, "config")] if entry.params.get("config") else [])]
+            for entry in entries]
 
 
 class TrackerConfig(Section):

@@ -14,6 +14,7 @@ from data.teacher_client import Teacher, teacher_from
 GENERATORS = Registry("generator")  # (teacher or None, seed row, index, settings, call) -> prompt rows
 PROMPTS = "prompts.jsonl"
 NUMBERED = re.compile(r"^\s*(?:\d+[.)]|[-*])\s*(.+?)\s*$")
+ATTACHMENTS = "Attachments: "
 
 
 def lines_of(text: str) -> list[str]:
@@ -95,6 +96,18 @@ def conversation(history: list[dict[str, str]]) -> str:
     return "\n".join(f"User: {turn['user']}\nAssistant: {turn['assistant']}" for turn in history)
 
 
+def attachment_line(attachments: list[Any], kinds: list[str]) -> str:
+    """Pure: a request's attachments as the line its state carries, "Attachments: spreadsheet (4200 tokens)": the kind
+    and the size only, never the content. An entry of another kind or without a positive size is dropped; "" when
+    none is left."""
+    parts = []
+    for entry in attachments:
+        size = entry.get("tokens") if isinstance(entry, dict) else None
+        if isinstance(entry, dict) and entry.get("type") in kinds and isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0:
+            parts.append(f"{entry['type']} ({int(size)} tokens)")
+    return ATTACHMENTS + ", ".join(parts) if parts else ""
+
+
 def json_array(text: str) -> list[Any]:
     """The JSON array in a teacher's answer, code fences and words around it ignored; [] when there is none."""
     start, end = text.find("["), text.rfind("]")
@@ -111,8 +124,10 @@ def labelled_requests(teacher: Teacher | None, seed: Row, index: int, params: di
     text the situation; `labels` (option -> meaning) shows the teacher every option, so the requests fit theirs and
     not the others'. Each prompt carries its option as `answer` and the turns before it as `context`, so the option
     can depend on the conversation. `languages` and `history` (turns before the request, e.g. [0, 1, 2]) turn by
-    index: `per_seed` prompts cover every combination in turn."""
+    index: `per_seed` prompts cover every combination in turn. With `attachments` (the kinds of file a request may
+    refer to), the teacher attaches one to some requests, and its kind and size open the `context`."""
     labels: dict[str, str] = params.get("labels") or {}
+    kinds = [str(kind) for kind in params.get("attachments") or []]
     if seed["kind"] not in labels:
         raise ValueError(f"seed kind {seed['kind']!r} is not one of prompts.params.labels {list(labels)}")
     languages = params.get("languages") or [params.get("language", "English")]
@@ -122,19 +137,25 @@ def labelled_requests(teacher: Teacher | None, seed: Row, index: int, params: di
     options = "\n".join(f"- {label}: {meaning}" for label, meaning in labels.items())
     before = (f"Each example has the {turns} exchange(s) right before the request (what the user said and what the "
               "assistant replied), and the request continues that conversation. " if turns else "")
-    shape = '[{"history": [{"user": "...", "assistant": "..."}], "request": "..."}]'
+    attached = (f'Some requests refer to a file the user attaches: give it as "attachments", one entry per file with its '
+                f'"type" (one of {", ".join(kinds)}) and "tokens" (its length in tokens), and leave "attachments" empty for '
+                f'the others. ' if kinds else "")
+    shape = ('[{"history": [{"user": "...", "assistant": "..."}], "request": "..."'
+             + (', "attachments": [{"type": "...", "tokens": 1234}]' if kinds else "") + "}]")
     text = ask([{"role": "user", "content": f"An assistant decides, for every request it gets, which of these applies:\n{options}\n\n"
                                             f"Write {count} different examples of a request a user would say or type to the "
-                                            f"assistant in this situation: {seed['text']}. {before}Each request must clearly be "
-                                            f"'{seed['kind']}' and none of the other options. Vary the length, wording and "
-                                            f"register, as people really talk to an assistant. Write them in {language}. Reply "
+                                            f"assistant in this situation: {seed['text']}. {before}{attached}Each request must "
+                                            f"clearly be '{seed['kind']}' and none of the other options. Vary the length, wording "
+                                            f"and register, as people really talk to an assistant. Write them in {language}. Reply "
                                             f"with a JSON array only, {shape}, with exactly {turns} item(s) in every history."}])
     rows = []
     for example in json_array(text)[:count]:
         if not isinstance(example, dict) or not str(example.get("request") or "").strip():
             continue
         history = [turn for turn in example.get("history") or [] if isinstance(turn, dict) and turn.get("user") and turn.get("assistant")]
-        context = conversation(history[-turns:]) if turns else ""
+        attachments: list[Any] = example["attachments"] if isinstance(example.get("attachments"), list) else []
+        parts = [conversation(history[-turns:]) if turns else "", attachment_line(attachments, kinds) if kinds else ""]
+        context = "\n\n".join(part for part in parts if part)
         rows.append({"instruction": str(example["request"]).strip(), "answer": seed["kind"], "language": language,
                      "turns": turns, **({"context": context} if context else {})})
     return rows

@@ -2,11 +2,13 @@
 rejection keeps its reason."""
 
 import re
+import json
 from pathlib import Path
 from typing import Any, ClassVar
+from collections.abc import Callable
 
 from core.stage_base import Outputs, Stage
-from data.data_config import DecisionQuestion, SyntheticConfig
+from data.data_config import DecisionQuestion, ScoredQuestion, SyntheticConfig
 from data.prompts_stage import spend
 from data.respond_stage import CANDIDATES
 from data.select_stage import decision_row
@@ -33,24 +35,57 @@ def extracted(text: str, how: str) -> str | None:
     return normalized(text)
 
 
-def majority_keys(rows: list[Row], how: str) -> dict[str, str | None]:
-    """Per prompt, the most common extracted answer among its candidates (ties broken by the smaller key)."""
+def majority_keys(rows: list[Row], how: str, read: Callable[[Row], str | None] | None = None) -> dict[str, str | None]:
+    """Per prompt, the most common extracted answer among its candidates (ties broken by the smaller key); `read`
+    gives what is counted instead of the answer text."""
     by_prompt: dict[str, dict[str, int]] = {}
     for row in rows:
-        value = extracted(row["text"], how)
+        counted = row["text"] if read is None else read(row)
+        value = None if counted is None else extracted(counted, how)
         if value is not None:
             counts = by_prompt.setdefault(row["prompt_id"], {})
             counts[value] = counts.get(value, 0) + 1
     return {prompt: max(sorted(counts), key=lambda v: counts[v]) if counts else None for prompt, counts in by_prompt.items()}
 
 
-def assembled(row: Row, recipe: str, question: DecisionQuestion | None = None) -> Row:
+def json_object(text: str) -> dict[str, Any] | None:
+    """The JSON object in a teacher's answer, code fences and words around it ignored; None when there is none."""
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        found = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except json.JSONDecodeError:
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def labels_of(text: str, question: DecisionQuestion, scored: ScoredQuestion) -> tuple[dict[str, str], dict[str, int]]:
+    """Pure: (labels, points) from a teacher's JSON answer {<question.name>: label, <scored.name>: {signal: points}}:
+    the decision's label as written, the scored question's from its points. ValueError says what is wrong."""
+    found = json_object(text)
+    if found is None:
+        raise ValueError("no JSON object in the answer")
+    label = found.get(question.name)
+    if label not in question.criteria:
+        raise ValueError(f"{question.name} is {label!r}, not one of {list(question.criteria)}")
+    given = found.get(scored.name)
+    if not isinstance(given, dict):
+        raise ValueError(f"{scored.name} is not an object of points per signal")
+    points: dict[str, int] = {}
+    for signal in scored.signals:
+        value = given.get(signal)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value) or not 0 <= value <= scored.max_points:
+            raise ValueError(f"{scored.name}.{signal} is {value!r}, not a whole number from 0 to {scored.max_points}")
+        points[signal] = int(value)
+    return {question.name: str(label), scored.name: scored.label(points)}, points
+
+
+def assembled(row: Row, recipe: str, question: DecisionQuestion | None = None, scored: ScoredQuestion | None = None) -> Row:
     """The candidate as the target recipe's row, for its `check`."""
     content = f"{row['context']}\n\n{row['instruction']}" if row.get("context") else row["instruction"]
     if recipe == "llm_decision_sft":
         if question is None:
             raise ValueError("verify.schema_recipe llm_decision_sft needs select.decision")
-        return decision_row(row, question)
+        return decision_row(row, question, scored)
     if recipe == "llm_sft":
         return {"messages": [{"role": "user", "content": content}, {"role": "assistant", "content": row["text"]}]}
     if recipe == "llm_instruction":
@@ -62,13 +97,13 @@ def assembled(row: Row, recipe: str, question: DecisionQuestion | None = None) -
     raise ValueError(f"verify.schema_recipe {recipe!r} is not a recipe this stage can assemble")
 
 
-def schema_error(row: Row, recipe: str, question: DecisionQuestion | None = None) -> str | None:
+def schema_error(row: Row, recipe: str, question: DecisionQuestion | None = None, scored: ScoredQuestion | None = None) -> str | None:
     from core.recipe_registry import RECIPES, load_channels
     load_channels()
     config_class = RECIPES.get(recipe).config_class
     method = config_class.method_class(config_class.model_fields["method"].default_factory(), None)
     try:
-        method.check(assembled(row, recipe, question))
+        method.check(assembled(row, recipe, question, scored))
     except (KeyError, TypeError, ValueError) as error:
         return str(error)
     return None
@@ -99,10 +134,23 @@ class VerifyStage(Stage[SyntheticConfig]):
 
     def run(self, workdir: Path, inputs: dict[str, Outputs]) -> Outputs:
         config, settings = self.config, self.config.verify
+        question, scored = config.select.decision, config.select.scored
         rows = read_rows(Path(inputs["respond"]["rows"]))
         judge = teacher_from(settings.judge.teacher or config.teacher) if settings.judge else None
         reward = REWARDS.get(settings.reward.name) if settings.reward else None
-        majority = majority_keys(rows, settings.majority) if settings.majority else {}
+        read = None
+        if scored is not None:
+            assert question is not None  # the config validator pairs them
+            for row in rows:  # an answer that gives no labels joins no majority
+                try:
+                    row["labels"], row["points"] = labels_of(row["text"], question, scored)
+                except ValueError as problem:
+                    row["unlabelled"] = str(problem)
+
+            def read(row: Row) -> str | None:
+                labels: dict[str, str] | None = row.get("labels")
+                return None if labels is None else labels[scored.name]
+        majority = majority_keys(rows, settings.majority, read) if settings.majority else {}
         verified: list[Row] = []
         rejected: list[Row] = []
         reasons: dict[str, int] = {}
@@ -119,20 +167,26 @@ class VerifyStage(Stage[SyntheticConfig]):
             if sorry_short(row["text"], settings.sorry_words):
                 reject(row, "sorry")
                 continue
-            if settings.schema_recipe and (error := schema_error(row, settings.schema_recipe, config.select.decision)):
+            if "unlabelled" in row:
+                reject(row, f"labels: {row.pop('unlabelled')}")
+                continue
+            if settings.schema_recipe and (error := schema_error(row, settings.schema_recipe, question, scored)):
                 reject(row, f"schema: {error}")
                 continue
+            # with a scored question the reward reads the decision's label and the majority counts the scored one
+            answer = row["labels"][question.name] if scored is not None and question is not None else row["text"]
             if reward is not None:
                 if row.get("answer") is None:
                     reject(row, "reward: no reference answer")
                     continue
-                row["reward"] = float(reward(row["text"], {"answer": row["answer"]}, settings.reward.params if settings.reward else {}))
+                row["reward"] = float(reward(answer, {"answer": row["answer"]}, settings.reward.params if settings.reward else {}))
                 if row["reward"] <= 0:
                     reject(row, "reward")
                     continue
             if settings.majority:
                 agreed = majority.get(row["prompt_id"])
-                if agreed is None or extracted(row["text"], settings.majority) != agreed:
+                counted = row["text"] if read is None else read(row)
+                if agreed is None or counted is None or extracted(counted, settings.majority) != agreed:
                     reject(row, "majority")
                     continue
             if judge is not None:
@@ -148,4 +202,4 @@ class VerifyStage(Stage[SyntheticConfig]):
         return {"rows": str(workdir / VERIFIED), "rejected_rows": str(workdir / REJECTED), **summary, "trail": trail(inputs, self.name, summary)}
 
 
-__all__ = ["CANDIDATES", "REJECTED", "VERIFIED", "VerifyStage", "assembled", "majority_keys", "sorry_short"]
+__all__ = ["CANDIDATES", "REJECTED", "VERIFIED", "VerifyStage", "assembled", "labels_of", "majority_keys", "sorry_short"]

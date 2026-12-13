@@ -1,0 +1,37 @@
+# The gateway routing decision model: given a Korean work request (and the kind and size of its attachments, see
+# configs/data/gateway_routing_claude.yaml for the state's shape), its task label (eleven) and complexity (low,
+# medium, high), each with a probability per option, in one forward pass. A readout head reads the options as
+# one-token codes (Jev, jeff) and the model never reasons (think_fraction 0): it is asked on every request. Replace
+# each <hash> with the data experiment's key (`llmclick validate configs/data/gateway_routing_claude.yaml`).
+pipeline:
+  recipe: llm_decision_sft
+  name: gateway-routing-qwen3.5-0.8b
+  seed: 20261211
+  output_dir: ./output
+
+model:
+  architecture: hybrid              # Qwen3.5-0.8B: Korean, long inputs, Apache 2.0
+  name: Qwen/Qwen3.5-0.8B
+  revision: 2fc06364715b967f1860aea9cf38778875588b17
+  head: readout
+
+data:
+  sources:                          # both halves: Claude's requests labelled by GPT, GPT's labelled by Claude
+    - {name: local_jsonl, path: output/gateway-routing-claude-<hash>/select/rows.jsonl}
+    - {name: local_jsonl, path: output/gateway-routing-gpt-<hash>/select/rows.jsonl}
+  validation: 0.1
+
+method:
+  think_fraction: 0
+  head_lr: 1.0e-4
+  calibration: 0.1                  # the probabilities are calibrated: a low confidence can route to a bigger model
+
+training:
+  epochs: 2
+  lr: 5.0e-6
+  batch_size: 8                     # counts questions: two per record
+  max_length: 1024                  # a request and its attachment line; the options take most of the prompt
+  adapter: {name: lora, r: 16, alpha: 32}
+
+validation:
+  min: {accuracy/task: 0.85}        # the plan's target, here on held-out synthetic rows; the human set decides

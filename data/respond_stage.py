@@ -31,11 +31,11 @@ class RespondStage(Stage[SyntheticConfig]):
         return ("evolve",) if self.config.evolve is not None else ("prompts",)
 
     def identity(self) -> Any:
-        return [super().identity(), teacher_from(self.config.teacher).identity()]
+        return [super().identity(), teacher_from(self.config.respond.teacher or self.config.teacher).identity()]
 
     def run(self, workdir: Path, inputs: dict[str, Outputs]) -> Outputs:
         config, settings = self.config, self.config.respond
-        teacher = teacher_from(config.teacher)
+        teacher = teacher_from(settings.teacher or config.teacher)
         prompts = read_rows(prompts_of(inputs))
         limit = config.budget.max_usd
         spent = spend(workdir)["cost_usd"]
