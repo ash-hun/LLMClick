@@ -160,10 +160,11 @@ class CompareReport(Stage[CompareConfig]):
                 for metric, value in metrics.items():
                     if isinstance(value, (int, float)):
                         decision.setdefault(mode, {}).setdefault(metric, {})[label] = float(value)
-                    elif metric == "by_tier":
-                        for tier, numbers in value.items():
+                    elif isinstance(value, dict):  # by_tier, by_question: their numbers, one level down
+                        for group, numbers in value.items():
                             for inner, number in numbers.items():
-                                decision.setdefault(mode, {}).setdefault(f"{tier}.{inner}", {})[label] = float(number)
+                                if isinstance(number, (int, float)):
+                                    decision.setdefault(mode, {}).setdefault(f"{group}.{inner}", {})[label] = float(number)
         embedding: dict[str, dict[str, float]] = {}  # task -> label -> main score
         for label, tasks in self.embedding_stages.items():
             for task, stage in tasks.items():

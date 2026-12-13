@@ -5,7 +5,7 @@ from typing import Any, ClassVar
 
 from core.stage_base import Outputs, Stage
 from core.file_store import write_json
-from data.data_config import DecisionQuestion, SyntheticConfig
+from data.data_config import DecisionQuestion, ScoredQuestion, SyntheticConfig
 from data.row_store import Row, key, normalized, read_rows, trail, write_rows
 from data.teacher_client import teacher_from
 from evaluation.contamination_check import shingles, texts_of
@@ -41,13 +41,20 @@ class LeakIndex:
         return any(self.sizes[number] and count / self.sizes[number] >= self.threshold for number, count in hits.items())
 
 
-def decision_row(row: Row, question: DecisionQuestion) -> Row:
-    """Pure: a prompt as a Jev record: the request is the state, its `answer` the label of the one question."""
+def decision_row(row: Row, question: DecisionQuestion, scored: ScoredQuestion | None = None) -> Row:
+    """Pure: a prompt as a Jev record: the request is the state, its `answer` the label of the one question; with a
+    scored question, the label verification read from the teacher's answer (`labels`) is the second question's."""
     state = f"{row['context']}\n\n{row['instruction']}" if row.get("context") else row["instruction"]
     if row.get("answer") not in question.criteria:
         raise ValueError(f"label {row.get('answer')!r} is not an option of {question.name!r}: {list(question.criteria)}")
-    return {"state": state, "questions": {question.name: {"type": "choice", "instructions": question.instructions,
-                                                           "criteria": dict(question.criteria), "label": row["answer"]}}}
+    questions = {question.name: {"type": "choice", "instructions": question.instructions, "criteria": dict(question.criteria),
+                                 "label": row["answer"]}}
+    if scored is not None:
+        label = (row.get("labels") or {}).get(scored.name)
+        if label not in scored.criteria:
+            raise ValueError(f"label {label!r} is not an option of {scored.name!r}: {list(scored.criteria)}")
+        questions[scored.name] = {"type": "choice", "instructions": scored.instructions, "criteria": dict(scored.criteria), "label": label}
+    return {"state": state, "questions": questions}
 
 
 def best_first(group: list[Row]) -> list[Row]:
@@ -55,14 +62,15 @@ def best_first(group: list[Row]) -> list[Row]:
     return sorted(group, key=lambda row: (-float(row.get("score", 0)), -float(row.get("reward", 0)), int(row["sample"])))
 
 
-def assemble(kind: str, group: list[Row], margin: float, question: DecisionQuestion | None = None) -> Row | None:
+def assemble(kind: str, group: list[Row], margin: float, question: DecisionQuestion | None = None,
+             scored: ScoredQuestion | None = None) -> Row | None:
     """Pure: one training row from a prompt's verified answers, or None when the kind cannot be made from them. A
     decision row takes the prompt's label, which verification checked the teacher's answers agree with."""
     ranked = best_first(group)
     top = ranked[0]
     if kind == "decision":
         assert question is not None
-        return decision_row(top, question)
+        return decision_row(top, question, scored)
     content = f"{top['context']}\n\n{top['instruction']}" if top.get("context") else top["instruction"]
     if kind == "sft":
         reasoning = {"reasoning_content": top["reasoning"]} if top.get("reasoning") else {}
@@ -146,7 +154,7 @@ class SelectStage(Stage[SyntheticConfig]):
                 counts["unassembled"] += not answers
                 rows += [{**answer, "_prompt_id": prompt_id, "_id": key("row", "kto", prompt_id, answer["_sample"])} for answer in answers]
                 continue
-            made = assemble(settings.assemble, groups[prompt_id], settings.margin, settings.decision)
+            made = assemble(settings.assemble, groups[prompt_id], settings.margin, settings.decision, settings.scored)
             if made is None:
                 counts["unassembled"] += 1
                 continue

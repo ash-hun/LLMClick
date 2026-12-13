@@ -19,5 +19,5 @@ def test_recordings_of_a_source_are_found_on_disk(tmp_path: Path) -> None:
     assert [path is None for _, _, path in audio_file.recordings(source)] == [False, True]
     assert audio_file.signatures([source, Keyed(name="huggingface")])[1] is None
     assert local_paths([source], audio_file.AUDIO_KEYS) == [str(root / "metadata.csv"), str(root / "wavs")]
-    with pytest.raises(ValueError, match="Unknown source 'nowhere'; registered: \\['delimited'"):
+    with pytest.raises(ValueError, match="Unknown source 'nowhere'; registered: \\[.*'delimited'"):
         SOURCES.check("delimited", "nowhere")

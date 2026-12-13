@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| Last Updated | 2026-10-11 |
+| Last Updated | 2026-12-13 |
 | Base URL | `http://localhost:8000` |
 | 데이터 포맷 | JSON (UTF-8) |
 | 인증 | `API_TOKEN` 이 설정되면 `/api/*` 전부 `Authorization: Bearer <token>`, 비어 있으면 없음 |
@@ -597,7 +597,7 @@ Evaluation 채널 레시피의 필드: `evaluation_custom` 은 `stages`(`["rows"
 (`experiment` + `checkpoint`) 또는 Hub 모델(`name` + `revision`, 임베딩은 `architecture` 추가) 중 하나다.
 
 Data 채널 레시피(`data_synthetic`)의 필드: `stages`(`["seeds","prompts","evolve","respond","verify","select"]`; `evolve`
-섹션이 없으면 그 스테이지는 빠진다), `teacher`(`anthropic`, `local`, `ollama`, `openai`), `generator`, `evolver`.
+섹션이 없으면 그 스테이지는 빠진다), `teacher`(`anthropic`, `claude_cli`, `codex_cli`, `local`, `ollama`, `openai`), `generator`, `evolver`.
 `data_speech` 는 `stages`(`["seeds","prompts","synthesize","verify","select"]`), `teacher`, `generator`.
 
 TTS 계열 레시피(`tts_piper`)의 필드: `stages`(`["data","train","validate"]`), `quality`(`model.quality` 에 쓸 수 있는
@@ -615,7 +615,7 @@ Wake word 레시피(`wakeword`)의 필드: `stages`(`["data","features","train",
 
 ```bash
 $ curl -s http://localhost:8000/api/system/recipes
-{"embedding_contrastive":{"stages":["data","train","validate"],"architecture":["bi_encoder"],"source":["delimited","huggingface","jevbench","local_jsonl"],"method_keys":["query_instruction","temperature"]},"llm_on_policy_distillation":{"stages":["data","train","validate"],"architecture":["hybrid","transformer"],"source":["delimited","huggingface","jevbench","local_jsonl"],"method_keys":["max_new_tokens","samples","teacher","temperature"]},"llm_multi_teacher_on_policy_distillation":{...,"method_keys":["max_new_tokens","reward","reward_weight","samples","teachers","temperature"],"reward":["contains","exact_match","last_number"]},"llm_dpo":{"stages":["data","train","validate"],"architecture":["hybrid","transformer"],"source":["delimited","huggingface","jevbench","local_jsonl"],"method_keys":["beta"]},"llm_grpo":{...,"method_keys":["beta","clip","clip_high","group_size","iterations","loss_norm","max_new_tokens","policy_loss","reward","reward_workers","scale_rewards","temperature"],"reward":["contains","exact_match","last_number"]},"llm_decision_sft":{...,"method_keys":["calibration","eval_think","head_lr","max_think","think_fraction"],"head":["pointer","readout"]},"llm_decision_cispo":{...,"head":["pointer","readout"]},"llm_instruction":{...,"method_keys":["system"]},"llm_sft":{...,"method_keys":[]},"tts_piper":{"stages":["data","train","validate"],"quality":["high","medium"],"source":["delimited","huggingface","jevbench","local_jsonl"]},"wakeword":{"stages":["data","features","train","validate"],"source":["delimited","huggingface","jevbench","local_jsonl"]},"data_speech":{"stages":["seeds","prompts","synthesize","verify","select"],...}}
+{"embedding_contrastive":{"stages":["data","train","validate"],"architecture":["bi_encoder"],"source":["decision_requests","delimited","huggingface","jevbench","local_jsonl"],"method_keys":["query_instruction","temperature"]},"llm_on_policy_distillation":{"stages":["data","train","validate"],"architecture":["hybrid","transformer"],"source":["decision_requests","delimited","huggingface","jevbench","local_jsonl"],"method_keys":["max_new_tokens","samples","teacher","temperature"]},"llm_multi_teacher_on_policy_distillation":{...,"method_keys":["max_new_tokens","reward","reward_weight","samples","teachers","temperature"],"reward":["contains","exact_match","last_number"]},"llm_dpo":{"stages":["data","train","validate"],"architecture":["hybrid","transformer"],"source":["decision_requests","delimited","huggingface","jevbench","local_jsonl"],"method_keys":["beta"]},"llm_grpo":{...,"method_keys":["beta","clip","clip_high","group_size","iterations","loss_norm","max_new_tokens","policy_loss","reward","reward_workers","scale_rewards","temperature"],"reward":["contains","exact_match","last_number"]},"llm_decision_sft":{...,"method_keys":["calibration","eval_think","head_lr","max_think","think_fraction"],"head":["pointer","readout"]},"llm_decision_cispo":{...,"head":["pointer","readout"]},"llm_instruction":{...,"method_keys":["system"]},"llm_sft":{...,"method_keys":[]},"tts_piper":{"stages":["data","train","validate"],"quality":["high","medium"],"source":["decision_requests","delimited","huggingface","jevbench","local_jsonl"]},"wakeword":{"stages":["data","features","train","validate"],"source":["decision_requests","delimited","huggingface","jevbench","local_jsonl"]},"data_speech":{"stages":["seeds","prompts","synthesize","verify","select"],...}}
 ```
 
 #### 특이사항
@@ -742,7 +742,8 @@ warmup_ratio, max_grad_norm, max_length, overflow, max_steps, resume_every, adap
 `training.adapter`(name, r, alpha, dropout, targets)가 있으면 LoRA 로 학습하고, 없으면 전체 가중치를 학습한다.
 `method` 섹션의 키는 레시피마다 다르며 `modeling/llm/llm_config.py`, `modeling/embedding/embedding_config.py` 가 정본이다.
 `validation.min/max` 에 쓸 수 있는 지표도 레시피마다 다르다: `llm_sft` 와 `llm_instruction` 은 `loss`,
-`perplexity`, `llm_dpo` 는 `accuracy`, `margin`, `llm_grpo` 는 `reward`, `llm_decision_sft` 는 `accuracy`, `nll`, `ece`,
-`llm_decision_cispo` 는 여기에 `think_accuracy`, `embedding_contrastive` 는 `accuracy`, `mrr`.
+`perplexity`, `llm_dpo` 는 `accuracy`, `margin`, `llm_grpo` 는 `reward`, `llm_decision_sft` 는 `accuracy`, `nll`, `ece`
+(레코드가 질문 여럿을 물으면 질문 키마다 `accuracy/<키>` 도), `llm_decision_cispo` 는 여기에 `think_accuracy`,
+`embedding_contrastive` 는 `accuracy`, `mrr`.
 `model.head` 는 결정 레시피에서 필수이고 다른 레시피에서 쓰면 422. `model.init` 은 이전 실험의 체크포인트 폴더이며,
 폴더가 없어도 config 검증은 통과하고 train 스테이지에서 실패한다.

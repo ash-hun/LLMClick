@@ -1,0 +1,23 @@
+# The gateway routing model (configs/llm/gateway_routing.yaml) on requests written and labelled by hand, apart from
+# the generated data: 330 Korean work requests, 30 per task label (samples/evaluation/ is local, not committed). A
+# row is {"id"?, "instruction", "attachments": [{"type", "tokens"}], "task", "complexity"}, as in
+# samples/gateway_routing_requests.jsonl; the `decision_requests` source turns it into the Jev record the training
+# rows have, with the questions, criteria and attachment line of the data config, so the model reads both alike.
+# One request at a time, as the gateway asks, so the latency is per request. The report's `by_question.task.accuracy`
+# is the plan's 0.85 criterion; `by_label` shows which labels the model misses or over-predicts. Replace <hash> with
+# the experiment's key.
+pipeline:
+  recipe: evaluation_decision
+  name: gateway-routing-on-human
+  output_dir: ./output
+
+model:
+  experiment: output/gateway-routing-qwen3.5-0.8b-<hash>
+  checkpoint: validate
+
+data:
+  sources:
+    - {name: decision_requests, path: samples/evaluation/gateway_routing_human.jsonl, config: configs/data/gateway_routing_claude.yaml}
+
+think: "off"                        # the model decides at once
+evaluation: {batch_size: 1}         # the gateway routes one request at a time
