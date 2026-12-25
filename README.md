@@ -542,6 +542,25 @@ the fingerprint, so rebuilding the earlier experiment rebuilds the one that cont
 a Conformer encoder with a Transformer decoder, with the training loop the LLM recipes use: LoRA, accumulation,
 resume and data parallelism work the same.
 
+| | Cohere Transcribe 2 | Cohere Transcribe 2 Nano |
+|---|---|---|
+| Hub model (released 2026-12-07) | `CohereLabs/cohere-transcribe-2.0` | `CohereLabs/cohere-transcribe-2.0-nano` |
+| Parameters | 2.15B | 0.46B |
+| Encoder, decoder layers | 48, 8 | 24, 4 |
+| Shipped config | `asr/cohere.yaml` | `asr/cohere_nano.yaml` |
+| Published error rate, Korean (FLEURS, CER) | 2.28% | 2.67% |
+| Published error rate, 14 languages (FLEURS; WER, CER for zh, ja, ko) | 2.99% | 4.51% |
+| Published error rate, English (Open ASR Leaderboard, 9 sets, WER) | 4.97% | 5.77% |
+
+The error rates are the model card's, on texts normalised differently from this recipe's, so they do not compare with
+the `wer` and `cer` it reports. Languages: ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh.
+
+- **Memory.** On an M4 Pro, a step of 8 recordings of up to 26 seconds took about 2.1 s and 21 GB for Nano with every
+  weight training, 1.4 s and 14 GB with LoRA. The 2.15B model has not been trained here yet.
+- **What it cannot do.** It transcribes finished recordings, not a live stream; it does not tell speakers apart; and it
+  takes no list of words to expect, so new names have to be learned from recordings.
+- **Short recordings.** Set `method.language` (or a row's `language`) for recordings under 4 seconds, such as spoken
+  commands: the model card reports more errors there when the model has to detect the language.
 - **Loss.** Cross-entropy on the transcript and its end-of-text token. The prompt (`language`, `transcript_mode`) is
   given, not learned.
 - **What stays fixed.** The two word timestamp heads cannot be trained on transcripts and are frozen. They read the
@@ -714,14 +733,14 @@ non-commercial until you have checked their terms.
 
 ### A voice agent from these recipes
 
-The four configs below build what a voice agent says and hears; what it decides stays in the agent.
+The configs below build what a voice agent says and hears; what it decides stays in the agent.
 
 | Moment | What runs | Built by |
 |---|---|---|
 | User: "Jarvis, wake up" | the wake word detector fires as "Jarvis" ends, once | `wakeword` (`wakeword/jarvis.yaml`) |
-| | speech to text hears the command after it ("wake up"), and the agent's model picks the command `wake_up` | the agent (an LLM recipe can tune it) |
+| | speech to text hears the command after it ("wake up"), and the agent's model picks the command `wake_up` | `asr_cohere` tunes the recognizer (`asr/cohere_nano.yaml`); the agent's model picks (an LLM recipe can tune it) |
 | Agent: ready | plays the read-back of `wake_up`, `phrases/wake_up.wav` | `tts_qwen` `validation.phrases` |
-| User: "Please search to the paper reference on the web" | speech to text, then the agent's model picks `web_search` | the agent |
+| User: "Please search to the paper reference on the web" | speech to text, then the agent's model picks `web_search` | the same |
 | Agent: "Searching Reference.", then works | plays `phrases/web_search.wav`, then runs the search | `tts_qwen` `validation.phrases` |
 
 `tts/qwen_jarvis.yaml` holds nine read-backs: `wake_up` (At your service, sir.), `web_search` (Searching Reference.),

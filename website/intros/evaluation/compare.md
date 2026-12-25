@@ -12,7 +12,7 @@ and reports every difference with a verdict.
 | What a run is scored on | Section | Works for |
 |---|---|---|
 | public benchmarks | `benchmarks` | generative LLMs |
-| your rows, with the recipe's metrics | `rows` | LLM, decision and embedding models |
+| your rows, with the recipe's metrics | `rows` | LLM, decision, embedding and speech recognition models |
 | decision questions, without and with reasoning | `decision` | decision models |
 | MTEB tasks | `embedding` | embedding models |
 

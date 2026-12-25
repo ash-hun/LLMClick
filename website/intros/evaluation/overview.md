@@ -16,12 +16,13 @@ next to every score.
 
 | Model | Recipe | Measured on | Headline numbers |
 |---|---|---|---|
-| LLM, decision or embedding model | [`evaluation_custom`](./custom) | your rows, in the format the model trained on | the training recipe's own validation metrics |
+| LLM, decision, embedding or speech recognition model | [`evaluation_custom`](./custom) | your rows, in the format the model trained on | the training recipe's own validation metrics |
 | Generative LLM | [`evaluation_benchmark`](./benchmark) | [public benchmarks](./benchmark) through lm-evaluation-harness (English and Korean presets) | accuracy or exact match per benchmark, with its standard error |
 | Several checkpoints and the base | [`evaluation_compare`](./compare) | the same benchmarks, rows, decision questions or MTEB tasks for every run | the difference to the base with a verdict, a polygon chart |
 | Decision model | [`evaluation_decision`](./decision) | Jev rows or the JevBench tiers, without and with reasoning | accuracy, NLL, ECE, latency |
 | Embedding model | [`evaluation_embedding`](./embedding) | MTEB tasks | each task's main score |
 | Wake word detector | [`evaluation_wakeword`](./wakeword) | voices and hours of audio it never heard, clean and in noise | miss rate, false accepts per hour, the threshold sweep |
+| Speech recognizer | [`evaluation_custom`](./custom), [`evaluation_compare`](./compare) with `rows` | recordings with their texts | `wer`, `cer` (lower is better) against `checkpoint: base` |
 | TTS voice | `tts_piper`'s own `validate` | held-out texts read by the voice, transcribed by Whisper | `wer` against the recordings' `reference_wer`; `utmos`, `dnsmos_sig`, `dnsmos_bak`, `dnsmos_ovrl` |
 
 ## Which one to run

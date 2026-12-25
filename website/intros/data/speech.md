@@ -17,6 +17,9 @@ matches their text are written out with a manifest that carries the voice's term
 | `data/wake_nearmiss.yaml` | 20 near misses of the name | 120 more speakers | `wakeword` negatives |
 | `data/wake_eval_phrase.yaml`, `wake_eval_negatives.yaml` | the name, near misses and commands | VCTK, a voice training never heard | `evaluation_wakeword` |
 
+[`asr_cohere`](../modeling/speech/asr-cohere) reads the same rows. Synthetic voices can teach it words it has not heard,
+but hold out recordings of people to measure it: a score on synthetic speech says little about them.
+
 Five stages take seeds to a directory Piper can train on. The first two are those of `data_synthetic` (seeds, and the
 texts made from them); then `synthesize`, `verify` and `select`. Every recording and every transcript is kept under
 its natural key, so a run that stops halfway continues where it stopped, and a run with stricter checks reuses the
