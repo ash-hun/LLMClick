@@ -86,7 +86,7 @@ reads every text and Whisper checks what it heard. The voice runs as a separate 
 | `select` | per text (case and spacing ignored) the `per_text` recordings Whisper understood best; `wavs/`, `metadata.csv` (`wavs/<key>.wav\|text`), `rows.jsonl` (`audio`, `text`, paths relative to the file) and `manifest.json` with the voice, the licence and each stage's counts | pure function of the verified rows; recordings are hard-linked (copied across file systems) through a temporary name |
 
 The dataset directory is the stage directory, reached through `<experiment>/select/`: `tts_piper` reads its
-`rows.jsonl` with `local_jsonl`, and Piper itself reads `metadata.csv` with that directory as `--data.audio_dir`.
+`rows.jsonl` with `local_jsonl`, so does `asr_cohere`, and Piper itself reads `metadata.csv` with that directory as `--data.audio_dir`.
 The licence is a required key because a voice's terms bind every recording it makes; the manifest is where the next
 reader finds them.
 

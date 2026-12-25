@@ -99,6 +99,8 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 - 녹음은 16비트 PCM WAV, 30초 이하여야 한다. 넘거나 없으면 data 스테이지에서 행 번호와 함께 멈춘다(`modeling/asr/methods/transcription_method.py`).
 - 단어 타임스탬프 헤드는 학습하지 않고 고정한다. 인코더는 바뀌므로 미세조정한 모델의 타임스탬프 정확도는 보장하지 않는다. 인코더의 BatchNorm 통계도 고정한다(`modeling/asr/models/cohere_backbone.py`).
 - `cer` 는 공백과 문장부호를 세지 않는다. 숫자 표기는 정규화하지 않아 "3" 과 "삼" 은 오류로 센다(`modeling/tts/asr_listener.py`).
+- 모델은 끝난 녹음만 받아쓴다. 실시간 스트리밍, 화자 구분, 예상 단어 목록은 지원하지 않는다. 4초 미만 녹음은 `language` 를 지정한다(모델 카드 권고).
+- `evaluation_custom`, `evaluation_compare` 로 채점할 때 행의 `audio` 는 절대 경로여야 한다. 상대 경로를 찾는 것은 `RecordingsStage` 뿐이다(`modeling/asr/asr_stages.py`).
 - transformers 5.27 이상이 필요하다(`cohere_asr_v2`).
 
 ---

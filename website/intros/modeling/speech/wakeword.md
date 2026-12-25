@@ -8,7 +8,7 @@ description: Trains the detector that fires when the agent hears its name, and t
 
 A voice agent listens all the time, but it should act only after hearing its name, such as "Jarvis". This recipe
 trains the small detector that listens for that name; the command that follows it ("wake up", "search the web") is
-heard by speech recognition afterwards. It uses openWakeWord's frozen speech features and trains only a small scoring
+heard by speech recognition afterwards ([`asr_cohere`](./asr-cohere) tunes one). It uses openWakeWord's frozen speech features and trains only a small scoring
 head on top of them, so a few hundred synthetic recordings are enough. The exported model loads in openWakeWord's
 runtime.
 
