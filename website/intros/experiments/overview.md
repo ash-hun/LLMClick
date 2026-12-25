@@ -12,7 +12,7 @@ the same architecture stack up and can be read side by side.
 | Model type | What it is | Catalog entry | Experiments |
 |---|---|---|---|
 | [Decoder LLM](./decoder-llm/overview) | decoder-only transformer, full attention in every layer | `transformer`: Qwen3-0.6B, 1.7B | [Jarvis inner-thought router](./decoder-llm/jarvis-router) (Qwen3-0.6B, chosen) |
-| [Hybrid LLM (Gated DeltaNet)](./hybrid-llm/overview) | Gated DeltaNet linear-attention layers mixed with full-attention layers | `hybrid`: Qwen3.5-0.8B, 2B | compared in the [router experiment](./decoder-llm/jarvis-router) (Qwen3.5-0.8B) |
+| [Hybrid LLM (Gated DeltaNet)](./hybrid-llm/overview) | Gated DeltaNet linear-attention layers mixed with full-attention layers | `hybrid`: Qwen3.5-0.8B, 2B | [Gateway router](./hybrid-llm/gateway-router) (Qwen3.5-0.8B and Qwen3-0.6B); compared in the [Jarvis router](./decoder-llm/jarvis-router) |
 | SSM | state-space layers only (Mamba) | not in the catalog yet | none |
 | [Speech models](./speech/overview) | a VITS voice (Piper); a small head on frozen speech features (openWakeWord) | `tts_piper`, `wakeword` | [Jarvis voice agent](./speech/jarvis-agent) (wake word and voice) |
 

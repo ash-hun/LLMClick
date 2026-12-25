@@ -1,0 +1,33 @@
+# Decision models built with this repository and measured here, drawn as polygon charts on the Model performance and
+# gateway router pages (`<!-- polygon: <id> -->`). An axis is one label: the share of the held-out requests carrying
+# it that the model answered with it (recall, 0 to 100), from `items.jsonl` of the comparison's decision stages.
+figures:
+  - id: gateway-task
+    title: "Gateway router: recall per task label, 18 or 19 held-out requests a label"
+    axis: Task label
+    source: "measured here: configs/evaluation/gateway_routing_compare.yaml, 200 generated requests left out of training; the right answers are the teacher models' labels"
+    url: https://github.com/ash-hun/LLMClick/blob/main/configs/evaluation/gateway_routing_compare.yaml
+    models: ["Qwen3.5-0.8B, untrained", "Qwen3.5-0.8B, trained", "Qwen3-0.6B, trained"]
+    scores:
+      instruction_following: [0.0, 100.0, 88.9]
+      reasoning: [10.5, 84.2, 89.5]
+      coding: [0.0, 100.0, 100.0]
+      doc_write: [16.7, 100.0, 100.0]
+      summarization: [15.8, 89.5, 100.0]
+      extraction: [16.7, 94.4, 94.4]
+      closed_qa: [72.2, 88.9, 88.9]
+      open_qa: [0.0, 100.0, 100.0]
+      rewrite: [22.2, 100.0, 100.0]
+      data_analysis: [0.0, 100.0, 100.0]
+      other: [0.0, 100.0, 100.0]
+
+  - id: gateway-complexity
+    title: "Gateway router: recall per complexity level; low 37, medium 107, high 56 held-out requests"
+    axis: Complexity
+    source: "measured here: configs/evaluation/gateway_routing_compare.yaml, the same 200 requests"
+    url: https://github.com/ash-hun/LLMClick/blob/main/configs/evaluation/gateway_routing_compare.yaml
+    models: ["Qwen3.5-0.8B, untrained", "Qwen3.5-0.8B, trained", "Qwen3-0.6B, trained"]
+    scores:
+      low: [0.0, 83.8, 83.8]
+      medium: [0.0, 76.6, 76.6]
+      high: [98.2, 91.1, 83.9]

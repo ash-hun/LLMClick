@@ -40,6 +40,7 @@ module.exports = {
         title: 'LLMClick',
         items: [
           {type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs'},
+          {to: '/evaluation/model-performance', label: 'Model performance', position: 'left'},
           {to: '/reference/recipes', label: 'Reference', position: 'left'},
           {href: 'https://github.com/ash-hun/LLMClick', label: 'GitHub', position: 'right'},
         ],

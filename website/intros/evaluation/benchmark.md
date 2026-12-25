@@ -3,7 +3,7 @@ title: Public benchmarks
 description: Every public benchmark LLMClick runs, grouped by the kind of model it measures, and how to run each group.
 ---
 
-# Public benchmarks
+# Public benchmarks: `evaluation_benchmark`
 
 Public benchmarks place a model among others and catch regressions a fine-tune can cause (forgetting general
 knowledge while learning your task). This page lists every public benchmark LLMClick runs, grouped by the kind of

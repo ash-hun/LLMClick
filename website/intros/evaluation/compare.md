@@ -23,7 +23,12 @@ and reports every difference with a verdict.
 | open (`?`) | no interval exists (the recipes' own metrics) |
 
 Nothing is measured twice: each run's stages are the ones the single-model recipes use, so results already computed
-are reused and adding a run scores only that run. The output is a table, a polygon chart over the axes you define,
-and a Markdown summary you can paste into a report.
+are reused and adding a run scores only that run. The output is a table, a polygon chart over the axes you define
+([examples](./model-performance)), and a Markdown summary you can paste into a report.
+
+For decision models the report goes further. When the rows have an `id`, every pair of runs is compared on the same
+questions, which gives a narrower interval than two separate scores, and each question lists its most frequent mistakes
+(`high -> low`: the share of `high` items answered `low`).
+`configs/evaluation/gateway_routing_compare.yaml` is a shipped example.
 
 ## Config and details
