@@ -84,7 +84,7 @@ class Speaker:
     def __init__(self, recordings: list[Path]) -> None:
         from transformers import AutoFeatureExtractor, WavLMForXVector
         token = get_settings().HF_TOKEN or None
-        self.extractor = AutoFeatureExtractor.from_pretrained(SPEAKER, revision=SPEAKER_REVISION, token=token)  # type: ignore[no-untyped-call]
+        self.extractor = AutoFeatureExtractor.from_pretrained(SPEAKER, revision=SPEAKER_REVISION, token=token)
         self.model = WavLMForXVector.from_pretrained(SPEAKER, revision=SPEAKER_REVISION, token=token).eval()  # type: ignore[no-untyped-call]
         centre = np.mean([self.embedding(path) for path in recordings[:SPEAKER_RECORDINGS]], axis=0)
         self.centre = centre / np.linalg.norm(centre)

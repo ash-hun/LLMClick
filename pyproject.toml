@@ -8,19 +8,19 @@ dependencies = [
   # model stack, pinned together: Qwen3.5 needs this transformers and torch pair
   "torch==2.14.0",
   "torchvision==0.29.0",
-  "transformers==5.17.0",
+  "transformers==5.27.1",
   "accelerate==1.15.0",
   "pillow==13.0.0",
   "fastapi==0.141.1",
   "uvicorn==0.52.4",
   "httpx==0.28.1",
   "python-dotenv==1.2.3",
-  "datasets==5.0.1",
-  "kernels==0.16.1",
+  "datasets==5.2.0",
+  "kernels==0.19.3",
   "flash-linear-attention==0.5.2",
   "safetensors==0.8.0",
   "numpy==2.5.3",
-  "huggingface-hub==1.31.0",
+  "huggingface-hub==2.8.0",
   # LLMClick core
   "pydantic>=2.9",
   "pydantic-settings>=2.6",
@@ -45,7 +45,7 @@ data = [
 quantize = [
     "bitsandbytes==0.50.2",
     "gguf==0.19.0",
-    "llmcompressor==0.15.0",
+    "llmcompressor==0.16.0",
     "sentencepiece>=0.2,<0.3",
 ]
 
@@ -70,6 +70,11 @@ dev = [
     "mteb>=2.24",
     "anthropic>=1.0",
 ]
+
+[tool.uv]
+# sqlitedict unpickles whatever its file holds and has no fixed release (GitHub advisory). lm-eval imports it only for its
+# response cache (`use_cache`), which this project never turns on, so it is left out.
+override-dependencies = ["sqlitedict; sys_platform == 'never'"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

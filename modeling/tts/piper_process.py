@@ -9,6 +9,11 @@ from core.settings import get_settings
 
 LOCK = Path(__file__).resolve().parents[2] / "environment" / "piper" / "uv.lock"
 LOG_TAIL = 5
+# ponytail: torch exports ONNX through dynamo by default from 2.9 on, which needs onnxscript and Piper does not set the
+# option; drop this wrapper when piper.train.export_onnx passes dynamo itself
+LEGACY_EXPORT = """import functools, runpy, torch
+torch.onnx.export = functools.partial(torch.onnx.export, dynamo=False)
+runpy.run_module("piper.train.export_onnx", run_name="__main__", alter_sys=True)"""
 
 
 class PiperFailed(RuntimeError):
@@ -27,11 +32,11 @@ def version() -> str | None:
     return sha256_file(LOCK) if LOCK.is_file() else None
 
 
-def run(args: list[str], log: Path, stdin: str | None = None) -> None:
-    """One Piper module run; its output is appended to `log`, and a failure quotes the log's last lines."""
+def run(args: list[str], log: Path, stdin: str | None = None, code: str | None = None) -> None:
+    """One Piper module run (or `code` standing in for the module args[0] names); its output is appended to `log`, and a failure quotes the log's last lines."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a") as stream:
-        done = subprocess.run([python(), "-m", *args], input=stdin, stdout=stream, stderr=subprocess.STDOUT, text=True,
+        done = subprocess.run([python(), *(["-c", code] if code else ["-m", args[0]]), *args[1:]], input=stdin, stdout=stream, stderr=subprocess.STDOUT, text=True,
                               check=False)
     if done.returncode:
         tail = " | ".join(log.read_text().splitlines()[-LOG_TAIL:])
@@ -64,4 +69,5 @@ def fit(values: dict[str, Any], resume: Path | None, log: Path) -> None:
 
 def export(checkpoint: Path, onnx: Path, log: Path) -> None:
     with atomic_path(onnx) as temporary:
-        run(["piper.train.export_onnx", "--checkpoint", str(checkpoint), "--output-file", str(temporary)], log)
+        run(["piper.train.export_onnx", "--checkpoint", str(checkpoint), "--output-file", str(temporary)], log,
+            code=LEGACY_EXPORT)
