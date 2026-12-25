@@ -38,7 +38,8 @@ stage's summary downstream, so `select` can report the whole run from its own in
 
 Decision rows (`assemble: decision`, for `llm_decision_sft`): a seed's `kind` is the option and its text a
 situation; the `labelled_requests` generator has the teacher write requests that belong to that option, in each of
-`params.languages`, with `params.history` turns of conversation before them (the turns become the row's context). The
+`params.languages`, with `params.history` turns of conversation before them (the turns become the row's context);
+`params.topics` and `params.levels` turn by call, so the calls of a seed differ in field and difficulty. The
 teacher then routes every request in `respond` (`respond.system` holds the options, the answer is one word), and
 `verify` keeps a request when its routes agree with its option (`reward: exact_match`, `majority: exact`). `select`
 writes `{"state": <earlier turns, a blank line, the request>, "questions": {<select.decision.name>: {"type": "choice",
@@ -418,7 +419,7 @@ budget: {max_usd: 50}
   through its native API, with model pull and `keep_alive`; its OpenAI-compatible endpoint works through `openai`
   too), and `local` (a checkpoint through the Modeling channel's backbones, seeded, no cost). Every teacher offers
   the same `complete(messages, schema?)` and reports tokens and an estimated cost per call into the manifest;
-  `budget.max_usd` stops a run before it overspends. JSON-schema output goes through each provider's native
+  `budget.max_usd` stops a run before it overspends; `budget.concurrent_calls` asks for several answers at once. JSON-schema output goes through each provider's native
   structured-output feature where it exists and through a parse-and-retry otherwise.
 - **Verification** chain: `schema` (the row parses as the target recipe's row, through the recipe's own `check`),
   `verifier` (a reward function from `REWARDS`, for answers and code), `judge` (a teacher scoring with a rubric; a

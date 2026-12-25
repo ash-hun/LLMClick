@@ -1,4 +1,4 @@
-{"id": "example-1", "instruction": "첨부한 3분기 매출 표에서 전분기보다 10% 넘게 줄어든 지점을 찾고, 원인 가설을 세 가지로 정리해 줘.", "attachments": [{"type": "spreadsheet", "tokens": 4200}], "task": "data_analysis", "complexity": "medium"}
+{"id": "example-1", "instruction": "첨부한 3분기 매출 표에서 전분기보다 10% 넘게 줄어든 지점을 찾고, 원인 가설을 세 가지로 정리해 줘.", "attachments": [{"type": "spreadsheet", "tokens": 4200, "content": "지점,2분기 매출(백만원),3분기 매출(백만원)\n강남,412,355\n판교,388,401\n부산,275,231"}], "task": "data_analysis", "complexity": "medium"}
 {"id": "example-2", "instruction": "아래 문장을 영어로 번역해 줘: 회의는 내일 오전 열 시로 옮겼습니다.", "attachments": [], "task": "rewrite", "complexity": "low"}
 {"id": "example-3", "instruction": "첨부한 계약서 세 건에서 손해배상 상한 조항이 서로 어떻게 다른지 비교하고, 우리 쪽에 불리한 순서로 정리한 보고서를 써 줘.", "attachments": [{"type": "pdf", "tokens": 9800}, {"type": "pdf", "tokens": 7600}, {"type": "pdf", "tokens": 11200}], "task": "doc_write", "complexity": "high"}
 {"id": "example-4", "instruction": "오늘 점심 뭐 먹을지 추천해 줘.", "attachments": [], "task": "other", "complexity": "low"}

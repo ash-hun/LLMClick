@@ -3,6 +3,8 @@ table, the difference to the base with its uncertainty, a polygon chart, a Markd
 
 import math
 from pathlib import Path
+from itertools import combinations
+from collections import Counter
 from typing import Any, ClassVar
 
 from pydantic import Field, model_validator
@@ -20,6 +22,7 @@ REPORT = "report.json"
 CHART = "axes.svg"
 SUMMARY = "summary.md"
 Z = 1.96  # two-sided 95% interval
+MISTAKES = 12  # confusions the summary lists per question
 PRIMARY = ("exact_match", "acc_norm", "acc", "prompt_level_strict_acc", "f1", "mrr", "accuracy", "reward")
 
 
@@ -91,6 +94,36 @@ def verdict(value: float, base: float, stderr: float | None, base_stderr: float 
         return {"delta": delta, "decided": None}
     margin = Z * math.sqrt(stderr ** 2 + base_stderr ** 2)
     return {"delta": delta, "margin": margin, "decided": abs(delta) > margin}
+
+
+def paired(first: list[dict[str, Any]], second: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Per question key, the accuracy of `second` minus that of `first` over the items both answered, with the 95%
+    interval of the paired difference: the same items make it narrower than two separate intervals. Items are matched
+    on their id, so records without one, or with one used twice, give nothing."""
+    def keyed(records: list[dict[str, Any]]) -> dict[tuple[str, Any], float]:
+        found = {(str(r["question"]), r["id"]): float(r["correct"]) for r in records if r.get("id") is not None}
+        return found if len(found) == len(records) else {}
+
+    ours, theirs = keyed(first), keyed(second)
+    out: dict[str, dict[str, Any]] = {}
+    for question in sorted({key[0] for key in ours}):
+        deltas = [theirs[key] - value for key, value in ours.items() if key[0] == question and key in theirs]
+        if len(deltas) < 2:
+            continue
+        mean = sum(deltas) / len(deltas)
+        margin = Z * math.sqrt(sum((d - mean) ** 2 for d in deltas) / (len(deltas) - 1) / len(deltas))
+        out[question] = {"questions": len(deltas), "delta": mean, "margin": margin, "decided": abs(mean) > margin}
+    return out
+
+
+def mistakes(records: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Per question key, each confusion `label -> predicted` as the share of that label's items."""
+    totals = Counter((str(r["question"]), r["option"]) for r in records)
+    wrong = Counter((str(r["question"]), r["option"], r["predicted_option"]) for r in records if not r["correct"])
+    out: dict[str, dict[str, float]] = {}
+    for (question, option, predicted), count in sorted(wrong.items()):
+        out.setdefault(question, {})[f"{option} -> {predicted}"] = count / totals[question, option]
+    return out
 
 
 def polygon_chart(axes: dict[str, dict[str, float]], labels: list[str]) -> str:
@@ -165,6 +198,13 @@ class CompareReport(Stage[CompareConfig]):
                             for inner, number in numbers.items():
                                 if isinstance(number, (int, float)):
                                     decision.setdefault(mode, {}).setdefault(f"{group}.{inner}", {})[label] = float(number)
+        answers: dict[str, dict[str, list[dict[str, Any]]]] = {}  # mode -> label -> items
+        for label, stage in self.decision_stages.items():
+            for item in read_jsonl(Path(inputs[stage]["items"])):
+                answers.setdefault(item["mode"], {}).setdefault(label, []).append(item)
+        pairs = {mode: {f"{second} - {first}": paired(by_label[first], by_label[second]) for first, second in combinations(by_label, 2)}
+                 for mode, by_label in answers.items()}
+        confused = {mode: {label: mistakes(items) for label, items in by_label.items()} for mode, by_label in answers.items()}
         embedding: dict[str, dict[str, float]] = {}  # task -> label -> main score
         for label, tasks in self.embedding_stages.items():
             for task, stage in tasks.items():
@@ -203,7 +243,8 @@ class CompareReport(Stage[CompareConfig]):
                   "base": base,
                   "settings": {"batch_size": config.evaluation.batch_size, "decoding": config.decoding.model_dump(mode="json"),
                                "chat_template": config.chat_template, "harness": {"name": HARNESS, "version": harness_version()}},
-                  "benchmarks": benchmarks, "rows": rows, "decision": decision, "embedding": embedding, "comparison": comparison,
+                  "benchmarks": benchmarks, "rows": rows, "decision": decision, "decision_pairs": pairs,
+                  "decision_mistakes": confused, "embedding": embedding, "comparison": comparison,
                   "axes": axes, "chart": str(workdir / CHART) if axes else None, "summary": str(workdir / SUMMARY),
                   "contamination": {label: entry["items"] for label, entry in overlap.items()}}
         if axes:
@@ -252,6 +293,20 @@ class CompareReport(Stage[CompareConfig]):
                 for metric, by_label in section.items():
                     entries = {label: {"value": value} for label, value in by_label.items()}
                     lines.append(f"| {metric} | " + " | ".join(cell(label, entries.get(label), f"{prefix}{metric}") for label in labels) + " |")
+                lines.append("")
+        for mode, by_pair in report.get("decision_pairs", {}).items():
+            found = [(pair, question, entry) for pair, by_question in by_pair.items() for question, entry in by_question.items()]
+            if found:
+                lines += [f"## Paired accuracy differences ({mode})", "", "| runs | question | difference | 95% interval | decided |", "|---|---|---|---|---|"]
+                lines += [f"| {pair} | {question} | {e['delta']:+.4f} | ± {e['margin']:.4f} | {'yes' if e['decided'] else 'no'} |" for pair, question, e in found]
+                lines.append("")
+        for mode, by_label in report.get("decision_mistakes", {}).items():
+            for question in sorted({question for wrong in by_label.values() for question in wrong}):
+                shares = {label: by_label.get(label, {}).get(question, {}) for label in labels}
+                worst = sorted({name for own in shares.values() for name in own}, key=lambda name: (-max(own.get(name, 0.0) for own in shares.values()), name))
+                lines += [f"## Mistakes on {question} ({mode})", "", "Share of the label's items answered with the other label.", "",
+                          "| label -> answer | " + " | ".join(labels) + " |", "|---|" + "---|" * len(labels)]
+                lines += [f"| {name} | " + " | ".join(f"{shares[label].get(name, 0.0):.3f}" for label in labels) + " |" for name in worst[:MISTAKES]]
                 lines.append("")
         if report["axes"]:
             lines += ["## Axes", "", f"![axes]({CHART})", "", "| axis | " + " | ".join(labels) + " |", "|---|" + "---|" * len(labels)]

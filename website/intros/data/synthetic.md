@@ -24,7 +24,7 @@ agree on that shape: generate more than you keep, and let verifiers and judges c
 | `topic_questions` | questions about a topic, each rewritten to be more specific (Nemotron) |
 | `persona_task` | one request a persona would make (Tulu 3) |
 | `document_qa` | a question the passage answers, with its answer; the passage becomes context |
-| `labelled_requests` | requests that belong to one option of a decision, with 0 to 2 earlier turns, in several languages |
+| `labelled_requests` | requests that belong to one option of a decision, with 0 to 2 earlier turns, in several languages, over given topics and difficulty levels |
 | `passthrough` | the seed is already the instruction |
 
 ## Run one

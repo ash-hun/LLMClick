@@ -1,8 +1,9 @@
 # The gateway routing decision model: given a Korean work request (and the kind and size of its attachments, see
 # configs/data/gateway_routing_claude.yaml for the state's shape), its task label (eleven) and complexity (low,
 # medium, high), each with a probability per option, in one forward pass. A readout head reads the options as
-# one-token codes (Jev, jeff) and the model never reasons (think_fraction 0): it is asked on every request. Replace
-# each <hash> with the data experiment's key (`llmclick validate configs/data/gateway_routing_claude.yaml`).
+# one-token codes (Jev, jeff) and the model never reasons (think_fraction 0): it is asked on every request. The
+# sources are the data experiments of 2026-12-23 (`llmclick validate configs/data/gateway_routing_claude.yaml` prints the key). The rows
+# a person reviews are left out of training (`exclude`), so the trained models can be compared on them.
 pipeline:
   recipe: llm_decision_sft
   name: gateway-routing-qwen3.5-0.8b
@@ -17,8 +18,8 @@ model:
 
 data:
   sources:                          # both halves: Claude's requests labelled by GPT, GPT's labelled by Claude
-    - {name: local_jsonl, path: output/gateway-routing-claude-<hash>/select/rows.jsonl}
-    - {name: local_jsonl, path: output/gateway-routing-gpt-<hash>/select/rows.jsonl}
+    - {name: local_jsonl, path: output/gateway-routing-claude-4366cb77/select/rows.jsonl, exclude: output/gateway_review/held_out.jsonl}
+    - {name: local_jsonl, path: output/gateway-routing-gpt-d7961e5c/select/rows.jsonl, exclude: output/gateway_review/held_out.jsonl}
   validation: 0.1
 
 method:
@@ -28,9 +29,9 @@ method:
 
 training:
   epochs: 2
-  lr: 5.0e-6
+  lr: 5.0e-5                        # as configs/llm/route.yaml, the LoRA decision run that reached 0.99; 5e-6 is for full tuning
   batch_size: 8                     # counts questions: two per record
-  max_length: 1024                  # a request and its attachment line; the options take most of the prompt
+  max_length: 4096                  # a request and the first 500 characters of each file; only the longest rows come near
   adapter: {name: lora, r: 16, alpha: 32}
 
 validation:

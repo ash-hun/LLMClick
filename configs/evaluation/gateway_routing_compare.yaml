@@ -1,0 +1,23 @@
+# The gateway routing candidates against the untrained model, on 200 generated requests. Training
+# leaves those rows out (`exclude` in configs/llm/gateway_routing.yaml). The requests are still synthetic: this picks
+# between candidates, and the hand-written set (configs/evaluation/gateway_routing.yaml) decides. The summary gives
+# every pair of runs with the interval of its paired difference, and each label's confusions; `high -> low` on
+# complexity is the costly one, a hard request sent to a small model. The labels are the two teacher models' own,
+# except where a person changed one, so a score here is agreement with the teachers.
+pipeline:
+  recipe: evaluation_compare
+  name: gateway-routing-candidates
+  output_dir: ./output
+
+runs:
+  - {label: untrained, experiment: output/gateway-routing-qwen3.5-0.8b-88e7a275, checkpoint: base}
+  - {label: qwen3.5-0.8b, experiment: output/gateway-routing-qwen3.5-0.8b-88e7a275, checkpoint: validate}
+  - {label: qwen3-0.6b, experiment: output/gateway-routing-qwen3-0.6b-909503bb, checkpoint: validate}
+
+decision:
+  data:
+    sources:                        # held_out.jsonl with the labels a reviewer changed
+      - {name: local_jsonl, path: output/gateway_review/reviewed.jsonl}
+  think: "off"
+
+evaluation: {batch_size: 1}         # the gateway routes one request at a time

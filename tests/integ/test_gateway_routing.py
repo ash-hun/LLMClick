@@ -110,9 +110,28 @@ def test_the_model_trains_on_the_rows_and_the_report_breaks_down_questions_and_l
     items = [json.loads(line) for line in Path(report["items"]).read_text().splitlines()]
     assert all(item["option"] in {**LABELS, "low": "", "medium": "", "high": ""} and "predicted_option" in item for item in items)
 
+    given = [json.loads(line) for line in Path(rows).read_text().splitlines()]
+    held_out = tmp_path / "held_out.jsonl"
+    held_out.write_text("".join(json.dumps({"id": str(i), **row}, ensure_ascii=False) + "\n" for i, row in enumerate(given[:3])))
+    config["data"]["sources"][0]["exclude"] = str(held_out)
+    without = pipeline_runner.build(config).run()
+    kept = [json.loads(line)["state"] for split in ("train", "validation") for line in Path(without["stages"]["data"][split]).read_text().splitlines()]
+    assert without["directory"] != trained["directory"] and sorted(kept) == sorted(row["state"] for row in given[3:])
+    comparison = {"pipeline": {"recipe": "evaluation_compare", "name": "candidates", "output_dir": str(tmp_path / "eval"), "device": "cpu"},
+                  "runs": [{"label": "untrained", "experiment": without["directory"], "checkpoint": "base"},
+                           {"label": "final", "experiment": without["directory"], "checkpoint": "validate"}],
+                  "decision": {"data": {"sources": [{"name": "local_jsonl", "path": str(held_out)}]}, "think": "off"},
+                  "evaluation": {"batch_size": 1}}
+    result = pipeline_runner.build(comparison).run()["stages"]["report"]
+    report = json.loads(Path(result["report"]).read_text())
+    assert set(report["decision_pairs"]["nothink"]["final - untrained"]) == {"task", "complexity"}
+    assert set(report["decision_mistakes"]["nothink"]) == {"untrained", "final"}
+    assert "## Paired accuracy differences (nothink)" in Path(result["summary"]).read_text()
+
 
 def test_the_shipped_configs_validate() -> None:
-    for name in ("data/gateway_routing_claude", "data/gateway_routing_gpt", "llm/gateway_routing", "evaluation/gateway_routing"):
+    for name in ("data/gateway_routing_claude", "data/gateway_routing_gpt", "llm/gateway_routing", "llm/gateway_routing_small",
+                 "evaluation/gateway_routing", "evaluation/gateway_routing_compare"):
         built = pipeline_runner.load(f"configs/{name}.yaml")
         assert built.plan()
     claude, gpt = (pipeline_runner.load(f"configs/data/gateway_routing_{half}.yaml").config for half in ("claude", "gpt"))

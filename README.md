@@ -212,12 +212,14 @@ the same job, and `docs/api_spec.md` describes every endpoint.
 | `llm/decision_pointer.yaml` | reasoning decision model, stage 1: LoRA, pointer head, reasoning chains as context (Jeeves SFT) |
 | `llm/decision_cispo.yaml` | reasoning decision model, stage 2: CISPO from the stage-1 checkpoint |
 | `llm/gateway_routing.yaml` | the gateway routing model: task label (eleven) and complexity (three) of a Korean work request in one pass, readout head on Qwen3.5-0.8B, from the two `data/gateway_routing_*.yaml` experiments |
+| `llm/gateway_routing_small.yaml` | the same model on Qwen3-0.6B, the smaller candidate |
 | `embedding/contrastive.yaml` | contrastive learning of Qwen3-Embedding-0.6B |
 | `evaluation/custom.yaml` | the `llm/sft.yaml` experiment's validated checkpoint scored on the sample rows |
 | `evaluation/benchmark.yaml` | the same checkpoint on the `small_general` preset plus KMMLU, 100 items each (needs `uv sync --extra eval`) |
 | `evaluation/compare.yaml` | base model against the trained checkpoint on the preset and the sample rows, with a four-axis chart |
 | `evaluation/decision.yaml` | the `llm/decision_pointer.yaml` checkpoint on the JevBench tiers, without and with reasoning |
 | `evaluation/gateway_routing.yaml` | the gateway routing model on 330 requests written and labelled by hand (local), one at a time; accuracy per question and recall per label |
+| `evaluation/gateway_routing_compare.yaml` | the untrained model and both gateway routing candidates on the reviewed requests left out of training, with paired differences |
 | `evaluation/embedding.yaml` | the `embedding/contrastive.yaml` checkpoint on three MTEB tasks (needs `uv sync --extra eval`) |
 | `data/synthetic.yaml` | Korean conversation rows for `llm_sft` from four topic seeds through a local Ollama model, evolved, judged, deduplicated |
 | `data/gateway_routing_claude.yaml`, `data/gateway_routing_gpt.yaml` | two-question decision rows for the gateway routing model: Korean work requests with attachments, written by one model family and labelled (task, and complexity from five scored signals) by the other, through the `claude` and `codex` command line tools logged in on the machine |

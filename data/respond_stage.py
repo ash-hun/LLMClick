@@ -1,12 +1,14 @@
 """Stage `respond`: the teacher answers every prompt N times; each answer is cached under its key, the budget is
 checked before every call, and a rerun continues where the last one stopped."""
 
+import threading
 from pathlib import Path
 from typing import Any, ClassVar
 
 from core.stage_base import Outputs, Stage
 from data.data_config import SyntheticConfig
 from data.evolve_stage import prompts_of
+from data.concurrent_calls import in_order
 from data.prompts_stage import spend
 from data.row_store import Row, cached, keep, key, read_rows, trail, write_rows
 from data.teacher_client import teacher_from
@@ -39,10 +41,13 @@ class RespondStage(Stage[SyntheticConfig]):
         prompts = read_rows(prompts_of(inputs))
         limit = config.budget.max_usd
         spent = spend(workdir)["cost_usd"]
-        rows: list[Row] = []
-        jobs = [(prompt, sample) for prompt in prompts for sample in range(settings.answers_per_question)]
-        for done, (prompt, sample) in enumerate(jobs):
-            self.progress.update(done, len(jobs), f"answering, {spent:.2f} USD")
+        ledger = threading.Lock()
+        jobs = list(enumerate((prompt, sample) for prompt in prompts for sample in range(settings.answers_per_question)))
+
+        def answer(job: tuple[int, tuple[Row, int]]) -> Row:
+            """One candidate, from the cache or the teacher."""
+            nonlocal spent
+            done, (prompt, sample) = job
             identifier = key("candidate", prompt["id"], sample, teacher.identity(), settings.model_dump(mode="json"))
             entry = cached(workdir / "cache", identifier)
             if entry is None:
@@ -55,11 +60,15 @@ class RespondStage(Stage[SyntheticConfig]):
                 cost = {"input": completion.input_tokens, "output": completion.output_tokens, "usd": completion.cost_usd, "calls": 1}
                 entry = keep(workdir / "cache", identifier, {"text": completion.text, "cost": cost,
                                                              **({"reasoning": completion.reasoning} if completion.reasoning else {})})
-                spent += completion.cost_usd
-            rows.append({"id": identifier, "prompt_id": prompt["id"], "seed_id": prompt.get("seed_id"), "sample": sample,
-                         "instruction": prompt["instruction"], **({"context": prompt["context"]} if prompt.get("context") else {}),
-                         **({"answer": prompt["answer"]} if prompt.get("answer") is not None else {}), "text": entry["text"],
-                         **({"reasoning": entry["reasoning"]} if entry.get("reasoning") else {})})
+                with ledger:
+                    spent += completion.cost_usd
+            return {"id": identifier, "prompt_id": prompt["id"], "seed_id": prompt.get("seed_id"), "sample": sample,
+                    "instruction": prompt["instruction"], **({"context": prompt["context"]} if prompt.get("context") else {}),
+                    **({"answer": prompt["answer"]} if prompt.get("answer") is not None else {}), "text": entry["text"],
+                    **({"reasoning": entry["reasoning"]} if entry.get("reasoning") else {})}
+
+        rows = in_order(answer, jobs, config.budget.concurrent_calls,
+                        lambda done: self.progress.update(done, len(jobs), f"answering, {spent:.2f} USD"))
         self.progress.update(len(jobs), len(jobs))
         rows.sort(key=lambda row: (row["prompt_id"], row["sample"]))
         write_rows(workdir / CANDIDATES, rows)

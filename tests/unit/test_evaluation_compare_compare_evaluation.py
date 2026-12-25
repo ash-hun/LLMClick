@@ -1,8 +1,9 @@
-"""`evaluation_compare` evaluation/compare_evaluation.py: config rules, the primary metric, the verdict against the base, and the chart."""
+"""`evaluation_compare` evaluation/compare_evaluation.py: config rules, the primary metric, the verdict against the base, paired
+differences and confusions of decision runs, and the chart."""
 
 import pytest
 
-from evaluation.compare_evaluation import CompareConfig, polygon_chart, primary, verdict
+from evaluation.compare_evaluation import CompareConfig, mistakes, paired, polygon_chart, primary, verdict
 
 
 def test_config_rules() -> None:
@@ -24,3 +25,19 @@ def test_primary_metric_verdict_and_chart() -> None:
     assert verdict(0.52, 0.5, 0.02, 0.02)["decided"] is False and verdict(0.6, 0.5, None, 0.1) == {"delta": pytest.approx(0.1), "decided": None}
     svg = polygon_chart({"knowledge": {"base": 0.3, "final": 0.6}, "korean": {"base": 0.2, "final": 0.4}}, ["base", "final"])
     assert svg.count("<polygon") == 4 + 2 and "knowledge" in svg and ">final<" in svg  # four rings, two runs
+
+
+def test_paired_differences_need_ids_and_shrink_with_agreement() -> None:
+    def answers(correct: list[bool]) -> list[dict[str, object]]:
+        return [{"id": str(i), "question": "task", "correct": c} for i, c in enumerate(correct)]
+
+    first, second = answers([True] * 50 + [False] * 50), answers([True] * 70 + [False] * 30)
+    entry = paired(first, second)["task"]
+    assert entry["questions"] == 100 and entry["delta"] == pytest.approx(0.2) and entry["margin"] == pytest.approx(0.0788, abs=1e-3)
+    assert entry["decided"] is True and paired(first, first)["task"]["decided"] is False
+    assert paired([{**item, "id": None} for item in first], second) == {} and paired([*first, first[0]], second) == {}
+
+
+def test_mistakes_are_shares_of_the_label() -> None:
+    records = [{"question": "complexity", "option": "high", "predicted_option": p, "correct": p == "high"} for p in ("high", "low", "low", "medium")]
+    assert mistakes(records) == {"complexity": {"high -> low": 0.5, "high -> medium": 0.25}}

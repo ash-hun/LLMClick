@@ -109,7 +109,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 | 입력 | 결과 |
 |---|---|
-| config 의 `teacher`, `seeds`, `prompts`(생성기; `labelled_requests` 는 `attachments` 로 첨부 종류와 길이를 `context` 에 붙임), `evolve`(선택), `respond`(`teacher` 가 있으면 그 모델이 답함, `keep_reasoning: true` 면 교사의 추론을 sft 행의 `reasoning_content` 로), `verify`(스키마, 보상, 다수결, 판정자), `select.assemble`(`sft`, `dpo`, `grpo`, `decision`, `kto`: judge 점수가 `select.kto_threshold` 이상이면 바람직함, 프롬프트의 판정된 답마다 한 행), `select.scored`(decision 행의 두 번째 질문: 교사의 JSON 답에 적힌 신호 점수의 합으로 라벨) | `select` 스테이지의 `rows.jsonl`(목표 레시피 형식), manifest, 행 수와 제외 사유별 카운트 |
+| config 의 `teacher`, `seeds`, `prompts`(생성기; `labelled_requests` 는 `attachments` 로 첨부 종류와 길이를 `context` 에 붙이고, `topics` 와 `levels` 로 호출마다 분야와 난이도를 바꿈), `evolve`(선택), `respond`(`teacher` 가 있으면 그 모델이 답함, `keep_reasoning: true` 면 교사의 추론을 sft 행의 `reasoning_content` 로), `verify`(스키마, 보상, 다수결, 판정자), `select.assemble`(`sft`, `dpo`, `grpo`, `decision`, `kto`: judge 점수가 `select.kto_threshold` 이상이면 바람직함, 프롬프트의 판정된 답마다 한 행), `select.scored`(decision 행의 두 번째 질문: 교사의 JSON 답에 적힌 신호 점수의 합으로 라벨) | `select` 스테이지의 `rows.jsonl`(목표 레시피 형식), manifest, 행 수와 제외 사유별 카운트 |
 
 **처리 흐름**: `SyntheticData` 에서 `seeds`, `prompts`, `evolve`(config 에 `evolve` 가 있을 때만), `respond`, `verify`, `select` 순.
 
@@ -210,9 +210,9 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 ### evaluation_compare: 체크포인트 비교
 
-**설명**: 기준 모델을 포함한 여러 체크포인트를 같은 벤치마크, 행, decision 질문, MTEB 태스크로 채점해 기준 대비 차이와 불확실성을 한 표, 다각형 차트, Markdown 요약으로 쓴다. 각 채점 스테이지는 단일 모델 레시피와 같은 것이라 이미 잰 결과를 재사용한다.
+**설명**: 기준 모델을 포함한 여러 체크포인트를 같은 벤치마크, 행, decision 질문, MTEB 태스크로 채점해 기준 대비 차이와 불확실성을 한 표, 다각형 차트, Markdown 요약으로 쓴다. 각 채점 스테이지는 단일 모델 레시피와 같은 것이라 이미 잰 결과를 재사용한다. decision 질문은 행에 `id` 가 있으면 모든 모델 쌍의 정확도 차이를 같은 문항끼리 짝지어 95% 구간과 함께 내고(`decision_pairs`), 라벨별 오답 비율(`decision_mistakes`)도 낸다.
 
-**진입점**: `llmclick run configs/evaluation/compare.yaml`, `llmclick run configs/evaluation/small_llms.yaml`, `POST /api/jobs`.
+**진입점**: `llmclick run configs/evaluation/compare.yaml`, `llmclick run configs/evaluation/small_llms.yaml`, `llmclick run configs/evaluation/gateway_routing_compare.yaml`, `POST /api/jobs`.
 
 **입력과 결과**
 
@@ -226,7 +226,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 | 파일 | 층 | 역할 |
 |---|---|---|
-| `evaluation/compare_evaluation.py` | stage | `CompareConfig`, 기준 대비 차이 판정, 차트, `CompareReport` |
+| `evaluation/compare_evaluation.py` | stage | `CompareConfig`, 기준 대비 차이 판정, `paired()`, `mistakes()`, 차트, `CompareReport` |
 
 **테스트**
 
@@ -376,24 +376,28 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 | 단계 | 입력 | 결과 |
 |---|---|---|
-| 데이터 | 과제 라벨을 `kind` 로 하는 상황 시드, 생성 교사(`claude_cli` 또는 `codex_cli`: 로컬에 로그인된 Claude Code CLI 와 Codex CLI, API 키 없음), 라벨 교사(반대쪽, `respond.teacher`), 복잡도 신호 5개와 임계값(`select.scored`) | `select/rows.jsonl`: Jev 행 `{"state": 요청(첨부가 있으면 `Attachments: spreadsheet (4200 tokens)` 줄, 빈 줄, 요청), "questions": {"task", "complexity"}}` |
+| 데이터 | 과제 라벨을 `kind` 로 하는 상황 시드, 생성 교사(`claude_cli` 또는 `codex_cli`: 로컬에 로그인된 Claude Code CLI 와 Codex CLI, API 키 없음), 라벨 교사(반대쪽, `respond.teacher`), 복잡도 신호 5개와 임계값(`select.scored`) | `select/rows.jsonl`: Jev 행 `{"state": 요청(첨부가 있으면 `Attachments: spreadsheet (4200 tokens)` 줄, 파일마다 `--- spreadsheet ---` 줄과 앞 500자, 빈 줄, 요청), "questions": {"task", "complexity"}}` |
 | 학습 | 위 두 실험의 행 | 체크포인트, `validation.json`(`accuracy`, `accuracy/task`, `accuracy/complexity`, `nll`, `ece`) |
 | 평가 | 사람이 쓴 330개 요청 `{"id"?, "instruction", "attachments", "task", "complexity"}`(`samples/evaluation/gateway_routing_human.jsonl`, 로컬; 모양은 `samples/gateway_routing_requests.jsonl`), `decision_requests` 소스가 데이터 config 의 질문과 criteria 로 Jev 행 조립 | `report.json`: `by_question.task.accuracy`(목표 0.85), `by_label` 의 라벨별 recall 과 precision |
 
-**처리 흐름**: 데이터는 `SyntheticData` 의 `seeds`, `prompts`(`labelled_requests` 가 첨부를 붙임), `respond`(라벨 교사가 요청마다 3회 JSON 으로 과제 라벨과 신호 점수), `verify`(과제 라벨이 시드와 같아야 하고, 복잡도는 신호 합의 다수결), `select`(질문 두 개짜리 Jev 행) 순. 학습과 평가는 `llm_decision_sft`, `evaluation_decision` 그대로.
+**처리 흐름**: 데이터는 `SyntheticData` 의 `seeds`, `prompts`(`labelled_requests` 가 첨부를 붙이고, 호출마다 업무 분야 `topics` 와 난이도 `levels` 를 돌려 가며 지정), `respond`(라벨 교사가 요청마다 3회 JSON 으로 과제 라벨과 신호 점수), `verify`(과제 라벨이 시드와 같아야 하고, 복잡도는 신호 합의 다수결), `select`(질문 두 개짜리 Jev 행) 순. 학습과 평가는 `llm_decision_sft`, `evaluation_decision` 그대로.
 
 **구현 파일**
 
 | 파일 | 층 | 역할 |
 |---|---|---|
-| `configs/data/gateway_routing_claude.yaml`, `configs/data/gateway_routing_gpt.yaml` | config | 시드 28개, 라벨 정의, 라벨 교사의 system 프롬프트, 복잡도 신호와 임계값 `[3, 6]` |
-| `configs/llm/gateway_routing.yaml` | config | readout 헤드, LoRA, `validation.min: {accuracy/task: 0.85}` |
+| `configs/data/gateway_routing_claude.yaml`, `configs/data/gateway_routing_gpt.yaml` | config | 시드 33개(라벨마다 3개, 절반마다 요청 1,485개, 합쳐 2,970개), 라벨 정의, 업무 분야 12개와 난이도 3개, 라벨 교사의 system 프롬프트, 복잡도 신호와 임계값 `[3, 6]` |
+| `configs/llm/gateway_routing.yaml` | config | Qwen3.5-0.8B, readout 헤드, LoRA, 검수할 행 제외(`exclude`), `validation.min: {accuracy/task: 0.85}` |
+| `configs/llm/gateway_routing_small.yaml` | config | 같은 설정의 Qwen3-0.6B |
+| `configs/evaluation/gateway_routing_compare.yaml` | config | 학습 전 모델과 두 후보를 학습에서 뺀 200개에서 비교 |
+| `modeling/tuning/row_sources.py` | source | `local_jsonl` 의 `exclude`: 다른 파일에 있는 행을 `state` 로 맞춰 제외 |
 | `configs/evaluation/gateway_routing.yaml` | config | 사람 평가셋, 추론 없이 요청 하나씩 |
-| `data/request_source.py` | source | `decision_requests`: 손으로 라벨한 요청 파일과 데이터 config 로 학습 행과 같은 Jev 행을 만듦(`decision_row`, `attachment_line` 재사용) |
-| `modeling/modeling_config.py` | schema | 행 소스의 `config` 경로도 지문과 API 허용 경로에 포함(`FILE_KEYS`) |
+| `data/request_source.py` | source | `decision_requests`: 손으로 라벨한 요청 파일과 데이터 config 로 학습 행과 같은 Jev 행을 만듦(`decision_row`, `attachment_block` 재사용) |
+| `modeling/modeling_config.py` | schema | 행 소스의 `config`, `exclude` 경로도 지문과 API 허용 경로에 포함(`FILE_KEYS`) |
 | `data/data_config.py` | schema | `ScoredQuestion`(signals, thresholds, `label()`), `SelectSettings.scored`, `RespondSettings.teacher` |
-| `data/prompts_stage.py` | stage | `labelled_requests` 의 `attachments` 파라미터, `attachment_line()` |
-| `data/respond_stage.py` | stage | `respond.teacher` 로 라벨, 지문에 포함 |
+| `data/prompts_stage.py` | stage | `labelled_requests` 의 `attachments`, `attachment_chars`, `topics`, `levels` 파라미터, `attachment_line()`, `attachment_block()` |
+| `data/concurrent_calls.py` | stage | `in_order()`: `budget.concurrent_calls` 개씩 동시 호출, 결과는 작업 순서대로 |
+| `data/respond_stage.py` | stage | `respond.teacher` 로 라벨, 지문에 포함, `budget.concurrent_calls` 개씩 동시 호출 |
 | `data/verify_stage.py` | stage | `labels_of()`: JSON 답에서 라벨과 신호 점수, 보상은 과제 라벨, 다수결은 복잡도 |
 | `data/select_stage.py` | stage | `decision_row()` 가 두 번째 질문을 붙임 |
 | `modeling/llm/methods/decision/decision_method.py` | method | `Item.keys`, 질문 키가 둘 이상이면 `accuracy/<키>` |
@@ -403,18 +407,26 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 | 종류 | 파일 |
 |---|---|
-| 단위 | `tests/unit/test_gateway_routing_request_source.py`, `tests/unit/test_data_synthetic_data_config.py`, `tests/unit/test_data_synthetic_verify_stage.py`, `tests/unit/test_data_synthetic_prompts_stage.py`, `tests/unit/test_llm_decision_sft_decision_method.py`, `tests/unit/test_evaluation_decision_decision_evaluation.py` |
+| 단위 | `tests/unit/test_gateway_routing_request_source.py`, `tests/unit/test_data_synthetic_data_config.py`, `tests/unit/test_data_synthetic_verify_stage.py`, `tests/unit/test_data_synthetic_prompts_stage.py`, `tests/unit/test_data_synthetic_concurrent_calls.py`, `tests/unit/test_llm_decision_sft_decision_method.py`, `tests/unit/test_evaluation_decision_decision_evaluation.py`, `tests/unit/test_framework_row_sources.py`, `tests/unit/test_evaluation_compare_compare_evaluation.py` |
 | 통합 | `tests/integ/test_gateway_routing.py` |
 
-**실행 순서**(아직 실행하지 않음)
+**실행 순서**(4번까지 2026-12-25에 끝남, 5번은 사람 평가셋이 없어 실행하지 않음)
 
-1. `uv run llmclick run configs/data/gateway_routing_claude.yaml` 과 `configs/data/gateway_routing_gpt.yaml`. 로그인된 `claude` 와 `codex`(PATH 또는 ChatGPT 앱)가 필요하고 키는 없다. 예산에서 멈추면 `budget.max_usd` 를 올려 다시 실행하면 답한 것은 캐시로 남는다. `verify` 의 거절 사유 중 `labels:` 비율을 본다.
-2. 두 실험 키를 `configs/llm/gateway_routing.yaml` 의 `data.sources` 경로 `<hash>` 에 넣고 `uv run llmclick run configs/llm/gateway_routing.yaml`. `validation.json` 의 `accuracy/task` 가 0.85 미만이면 validate 가 실패하고 체크포인트 링크가 생기지 않는다.
-3. 사람 평가셋을 `samples/evaluation/gateway_routing_human.jsonl` 에 쓰고(모양은 `samples/gateway_routing_requests.jsonl`), 학습 실험 키를 `configs/evaluation/gateway_routing.yaml` 의 `<hash>` 에 넣고 `uv run llmclick run configs/evaluation/gateway_routing.yaml`. `report.json` 의 `by_question.task.accuracy` 와 `by_label` 을 본다.
+1. `uv run llmclick run configs/data/gateway_routing_claude.yaml` 과 `configs/data/gateway_routing_gpt.yaml`. 로그인된 `claude` 와 `codex`(PATH 또는 ChatGPT 앱)가 필요하고 키는 없다. 예산에서 멈추면 `budget.max_usd` 를 올려 다시 실행하면 답한 것은 캐시로 남는다. 요청 작성과 라벨 호출은 `budget.concurrent_calls`(3)개씩 동시에 나가고, 바꿔도 실험 키는 그대로다. 결과는 1,308개와 1,452개, 합쳐 2,760개다.
+2. 사람이 검수할 200개(라벨마다 18개나 19개, 절반마다 100개)는 `output/gateway_review/held_out.jsonl` 에 있고, 학습 config 의 `exclude` 가 학습에서 뺀다. 학습과 검증에 쓰는 행은 2,560개다. 비교 평가의 입력은 `output/gateway_review/reviewed.jsonl` 로, 생성된 라벨을 그대로 쓰고 사람이 고친 것만 바꾼 파일이다.
+3. `uv run llmclick run configs/llm/gateway_routing.yaml` 과 `configs/llm/gateway_routing_small.yaml`. `validation.json` 의 `accuracy/task` 가 0.85 미만이면 validate 가 실패하고 체크포인트 링크가 생기지 않는다.
+4. 두 학습 실험 키가 들어 있는 비교 config 를 돌린다: `uv run llmclick run configs/evaluation/gateway_routing_compare.yaml`. `summary.md` 에서 모델 쌍의 정확도 차이와 95% 구간, `high -> low` 비율, 지연(`seconds_p50`, `seconds_p95`)을 본다.
+5. 사람 평가셋을 `samples/evaluation/gateway_routing_human.jsonl` 에 쓰고(모양은 `samples/gateway_routing_requests.jsonl`), 고른 학습 실험의 키를 `configs/evaluation/gateway_routing.yaml` 의 `<hash>` 에 넣고 `uv run llmclick run configs/evaluation/gateway_routing.yaml`. `report.json` 의 `by_question.task.accuracy` 와 `by_label` 을 본다.
 
 **제약과 미구현**:
-- 데이터 config 전체 실행과 Qwen3.5-0.8B 학습은 아직 돌리지 않았다. 검증한 것은 config 네 개의 검증 통과, 가짜 교사와 tiny 모델로 데이터 생성, 학습, 평가를 이은 통합 테스트, 그리고 `claude_cli` 교사의 실제 호출 한 번(JSON 라벨 응답과 토큰, 비용 보고)이다. `codex_cli` 도 ChatGPT 앱에 든 codex(0.177.1)로 실제 호출 한 번(gpt-6.2-astra, ChatGPT 계정)을 확인했다. 두 데이터 config 전체는 미실행이다.
-- 범위는 단건 요청(대화 이력 없음)이고 첨부는 종류와 토큰 수만 state 에 들어간다. 게이트웨이는 state 를 같은 모양으로 만들어야 한다(`configs/data/gateway_routing_claude.yaml` 머리말).
+- 데이터 총량은 3,000개 이하로 정했다(2026-12-23).
+- 데이터는 시드 3개로 줄인 시험 실행만 했다(2026-12-23, 절반마다 요청 18개). 라벨 교사가 시드의 과제 라벨에 동의한 비율은 36개 중 35개, 복잡도는 `low` 5, `medium` 15, `high` 16개였다. `topics` 와 `levels` 를 넣기 전에는 9, 23, 4개였고 같은 시드의 두 호출이 같은 소재(이사할 집 고르기, 조선 시대 과거 시험)를 되풀이했다.
+- 학습과 비교는 2026-12-25에 A100 80GB 한 장에서 돌렸다(실험 `gateway-routing-qwen3.5-0.8b-88e7a275`, `gateway-routing-qwen3-0.6b-909503bb`, `gateway-routing-candidates-80eb0fe7`). 학습에서 뺀 200개에서 과제 정확도는 Qwen3.5-0.8B 0.960, Qwen3-0.6B 0.965, 학습 전 0.140이고, 복잡도 정확도는 0.820, 0.800, 0.275다. 두 후보의 차이는 과제와 복잡도 모두 95% 구간 안이다. `high` 를 `low` 로 답한 경우는 두 후보 모두 없다. 질문 하나의 p50 지연은 0.050초와 0.053초이고, 요청 하나는 질문 두 개다.
+- 위 점수의 정답은 두 교사 모델의 라벨이다. 사람이 단 라벨과 실제 사용자 요청에서는 재지 않았다.
+- 두 모델을 A100 80GB 에서 동시에 학습하면 메모리가 79GB 까지 차므로 차례로 돌린다.
+- 데이터 config 전체 실행 전에 검증한 것은 config 네 개의 검증 통과, 가짜 교사와 tiny 모델로 데이터 생성, 학습, 평가를 이은 통합 테스트, 그리고 `claude_cli` 교사의 실제 호출 한 번(JSON 라벨 응답과 토큰, 비용 보고)이다. `codex_cli` 도 ChatGPT 앱에 든 codex(0.177.1)로 실제 호출 한 번(gpt-6.2-astra, ChatGPT 계정)을 확인했다.
+- 생성한 데이터의 `high` 비율은 GPT 가 라벨을 단 절반이 41%, Claude 가 단 절반이 17% 다. 요청의 난이도 차이인지 채점 차이인지 확인하지 않았다.
+- 범위는 단건 요청(대화 이력 없음)이다. 첨부가 있으면 종류와 전체 토큰 수, 파일마다 앞 500자(`prompts.params.attachment_chars`)가 state 에 들어간다. 뒷부분에만 있는 단서는 모델이 볼 수 없다. 게이트웨이는 첨부에서 텍스트를 뽑아 같은 길이로 자르고 state 를 같은 모양으로 만들어야 한다(`configs/data/gateway_routing_claude.yaml` 머리말).
 - 복잡도 임계값 `[3, 6]` 과 라벨 문구는 계획안의 초안이다. 바꾸면 데이터 실험의 지문이 바뀌어 다시 만든다.
 - 서빙 인터페이스(`task.label`, `confidence`, `model_version`), 공개 router 와 mmBERT ablation, 사람 평가셋 작성은 범위 밖이다.
 
