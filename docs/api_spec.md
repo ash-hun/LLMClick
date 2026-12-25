@@ -178,7 +178,7 @@ $ curl -s -X POST http://localhost:8000/api/config/validate -H 'content-type: ap
   -d '{"pipeline":{"recipe":"llm_sft","name":"x"},"model":{"architecture":"nope","name":"Qwen/Qwen3.5-0.8B","revision":"2fc06364715b967f1860aea9cf38778875588b17"},"data":{"sources":[{"name":"local_jsonl","path":"samples/llm_sft.jsonl"}]}}'
 {"detail":"1 validation error for SFTConfig\n  Value error, Unknown architecture 'nope'; registered: ['hybrid', 'transformer'] [type=value_error, input_value={'recipe': 'llm_sft', 'na...mples/llm_sft.jsonl'}]}}, input_type=dict] ..."}
 $ curl -s -X POST http://localhost:8000/api/config/validate -H 'content-type: application/json' -d '{"pipeline":{"name":"x"}}'
-{"detail":"pipeline.recipe is None; registered: ['data_speech', 'data_synthetic', 'embedding_contrastive', 'evaluation_benchmark', 'evaluation_compare', 'evaluation_custom', 'evaluation_decision', 'evaluation_embedding', 'evaluation_wakeword', 'llm_agent_rl', 'llm_decision_cispo', 'llm_decision_sft', 'llm_dpo', 'llm_grpo', 'llm_instruction', 'llm_kto', 'llm_merge', 'llm_multi_teacher_on_policy_distillation', 'llm_on_policy_distillation', 'llm_orpo', 'llm_pretrain', 'llm_quantize', 'llm_reward', 'llm_sft', 'llm_simpo', 'llm_tokenizer', 'tts_piper', 'tts_qwen', 'wakeword']"}
+{"detail":"pipeline.recipe is None; registered: ['asr_cohere', 'data_speech', 'data_synthetic', 'embedding_contrastive', 'evaluation_benchmark', 'evaluation_compare', 'evaluation_custom', 'evaluation_decision', 'evaluation_embedding', 'evaluation_wakeword', 'llm_agent_rl', 'llm_decision_cispo', 'llm_decision_sft', 'llm_dpo', 'llm_grpo', 'llm_instruction', 'llm_kto', 'llm_merge', 'llm_multi_teacher_on_policy_distillation', 'llm_on_policy_distillation', 'llm_orpo', 'llm_pretrain', 'llm_quantize', 'llm_reward', 'llm_sft', 'llm_simpo', 'llm_tokenizer', 'tts_piper', 'tts_qwen', 'wakeword']"}
 ```
 
 #### 특이사항
@@ -573,7 +573,7 @@ GET /api/system/recipes
 
 레시피 키(`pipeline.recipe` 값)마다 객체 하나. 모든 레시피에 `stages` 가 있고, 나머지 필드는 레시피가 정한다.
 
-LLM, Embedding 계열 레시피(`llm_pretrain`, `llm_sft`, `llm_agent_rl`, `llm_instruction`, `llm_dpo`, `llm_kto`, `llm_orpo`, `llm_simpo`, `llm_grpo`, `llm_on_policy_distillation`, `llm_multi_teacher_on_policy_distillation`, `llm_reward`, `llm_decision_sft`,
+LLM, Embedding, 음성 인식 계열 레시피(`asr_cohere`, `llm_pretrain`, `llm_sft`, `llm_agent_rl`, `llm_instruction`, `llm_dpo`, `llm_kto`, `llm_orpo`, `llm_simpo`, `llm_grpo`, `llm_on_policy_distillation`, `llm_multi_teacher_on_policy_distillation`, `llm_reward`, `llm_decision_sft`,
 `llm_decision_cispo`, `llm_quantize`, `llm_merge`, `embedding_contrastive`)의 필드:
 
 | 필드 | 타입 | 널 허용 | 설명 |
@@ -736,14 +736,14 @@ $ curl -s http://localhost:8000/health
 `modeling/modeling_config.py` 의 `ModelingConfig`(tracker, validation), 레시피 고유 섹션은 레시피의 스키마가 정본이다.
 스키마에 없는 키는 최상위든 섹션 안이든 422 (`data.sources[*]` 와 `method.reward` 처럼 `name` + 임의 파라미터인 항목 제외).
 
-LLM, Embedding 계열 레시피는 `modeling/tuning/tuning_config.py` 의 `TuningConfig` 를 공유한다: `model`(architecture, name,
+LLM, Embedding, 음성 인식 계열 레시피는 `modeling/tuning/tuning_config.py` 의 `TuningConfig` 를 공유한다: `model`(architecture, name,
 revision, init. LLM 계열은 여기에 template, head 가 더 있고 임베딩 계열에서 쓰면 422), `data`(sources, validation), `training`(epochs, lr, weight_decay, batch_size, accumulation,
 warmup_ratio, max_grad_norm, max_length, overflow, max_steps, resume_every, adapter), `validation`(min, max, batch_size), `method`.
 `training.adapter`(name, r, alpha, dropout, targets)가 있으면 LoRA 로 학습하고, 없으면 전체 가중치를 학습한다.
-`method` 섹션의 키는 레시피마다 다르며 `modeling/llm/llm_config.py`, `modeling/embedding/embedding_config.py` 가 정본이다.
+`method` 섹션의 키는 레시피마다 다르며 `modeling/llm/llm_config.py`, `modeling/embedding/embedding_config.py`, `modeling/asr/asr_config.py` 가 정본이다.
 `validation.min/max` 에 쓸 수 있는 지표도 레시피마다 다르다: `llm_sft` 와 `llm_instruction` 은 `loss`,
 `perplexity`, `llm_dpo` 는 `accuracy`, `margin`, `llm_grpo` 는 `reward`, `llm_decision_sft` 는 `accuracy`, `nll`, `ece`
 (레코드가 질문 여럿을 물으면 질문 키마다 `accuracy/<키>` 도), `llm_decision_cispo` 는 여기에 `think_accuracy`,
-`embedding_contrastive` 는 `accuracy`, `mrr`.
+`embedding_contrastive` 는 `accuracy`, `mrr`, `asr_cohere` 는 `wer`, `cer`.
 `model.head` 는 결정 레시피에서 필수이고 다른 레시피에서 쓰면 422. `model.init` 은 이전 실험의 체크포인트 폴더이며,
 폴더가 없어도 config 검증은 통과하고 train 스테이지에서 실패한다.

@@ -53,6 +53,7 @@ PAGES: dict[str, tuple[str, list[tuple[str, str | None, bool]]]] = {
     "modeling/decision/cispo": ("modeling/decision/cispo", []),
     "modeling/embedding/contrastive": ("modeling/embedding/contrastive", []),
     "modeling/speech/overview": ("modeling/speech/overview", [("README.md", "A voice agent from these recipes", False)]),
+    "modeling/speech/asr-cohere": ("modeling/speech/asr-cohere", [("README.md", "Speech recognition recipe (`asr_cohere`)", False)]),
     "modeling/speech/tts-piper": ("modeling/speech/tts-piper", [("README.md", "Text-to-speech recipe (`tts_piper`)", False)]),
     "modeling/speech/tts-qwen": ("modeling/speech/tts-qwen", [("README.md", "Voice cloning recipe (`tts_qwen`)", False)]),
     "modeling/speech/wakeword": ("modeling/speech/wakeword", [("README.md", "Wake word recipe (`wakeword`)", False)]),

@@ -19,17 +19,27 @@ def words(text: str) -> list[str]:
     return WORD.findall(text.lower())
 
 
+def characters(text: str) -> list[str]:
+    """Letters and digits only: spacing and punctuation are not heard."""
+    return [character for character in text.lower() if character.isalnum()]
+
+
+def edits(expected: list[str], heard: list[str]) -> int:
+    """Fewest substitutions, insertions and deletions that turn `heard` into `expected`."""
+    row = list(range(len(heard) + 1))
+    for i, item in enumerate(expected, 1):
+        previous, row[0] = row[0], i
+        for j, other in enumerate(heard, 1):
+            previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (item != other))
+    return row[-1]
+
+
 def wer(reference: str, hypothesis: str) -> float:
     """Word edits (substitutions, insertions, deletions) per reference word."""
     expected, heard = words(reference), words(hypothesis)
     if not expected:
         return 0.0 if not heard else 1.0
-    row = list(range(len(heard) + 1))
-    for i, word in enumerate(expected, 1):
-        previous, row[0] = row[0], i
-        for j, other in enumerate(heard, 1):
-            previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (word != other))
-    return row[-1] / len(expected)
+    return edits(expected, heard) / len(expected)
 
 
 class Listener:

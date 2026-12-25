@@ -26,6 +26,7 @@ what is already built, shows progress, and never hands on a trained model that h
 | LLM | `llm_decision_sft` | decision questions: a head scores the options (Jev, jeff, Jeeves stage 1) | same, plus `model.head`: `readout` or `pointer` |
 | LLM | `llm_decision_cispo` | the same questions with reasoning before the decision, by reinforcement (Jeeves stage 2) | same |
 | Embedding | `embedding_contrastive` | query/positive/negative triples (InfoNCE) | `bi_encoder` (Qwen3-Embedding-0.6B) |
+| Speech recognition | `asr_cohere` | recordings and their texts: Cohere Transcribe 2 fine-tuned, 14 languages | `cohere_transcribe` (Cohere Transcribe 2 and 2 Nano) |
 | TTS | `tts_piper` | recordings and their texts: a Piper (VITS) voice fine-tuned from a Piper checkpoint, exported to ONNX | `model.quality`: `medium`, `high` (Piper's sizes) |
 | TTS | `tts_qwen` | the same recordings: a Qwen3-TTS voice cloned from the most natural one, nothing trained (Apple silicon) | `model`: a Qwen3-TTS Base model on MLX |
 | Wake word | `wakeword` | recordings of the agent's name ("Jarvis") and of everything else: an openWakeWord detector, exported to ONNX | openWakeWord's `dnn` head on its frozen speech features |
@@ -215,6 +216,8 @@ the same job, and `docs/api_spec.md` describes every endpoint.
 | `llm/gateway_routing.yaml` | the gateway routing model: task label (eleven) and complexity (three) of a Korean work request in one pass, readout head on Qwen3.5-0.8B, from the two `data/gateway_routing_*.yaml` experiments |
 | `llm/gateway_routing_small.yaml` | the same model on Qwen3-0.6B, the smaller candidate |
 | `embedding/contrastive.yaml` | contrastive learning of Qwen3-Embedding-0.6B |
+| `asr/cohere_nano.yaml` | Cohere Transcribe 2 Nano (456M) on your recordings and their texts, on Apple silicon or one GPU |
+| `asr/cohere.yaml` | the same with Cohere Transcribe 2 (2.1B), for a CUDA GPU |
 | `llm/route.yaml` | the Jarvis agent's router: whether a request needs inner thought, pointer head on Qwen3-0.6B, from `data/route.yaml` |
 | `evaluation/custom.yaml` | the `llm/sft.yaml` experiment's validated checkpoint scored on the sample rows |
 | `evaluation/benchmark.yaml` | the same checkpoint on the `small_general` preset plus KMMLU, 100 items each (needs `uv sync --extra eval`) |
@@ -317,6 +320,10 @@ LLMClick/
 │   │   ├── models/               #     Model Catalog: embedding_backbone.py (EmbeddingBackbone), bi_encoder_backbone.py
 │   │   ├── methods/              #     Training Method: contrastive_method.py
 │   │   └── embedding_config.py embedding_pipeline.py
+│   ├── asr/                      #   family: speech recognition (asr_cohere)
+│   │   ├── models/               #     Model Catalog: cohere_backbone.py (Cohere Transcribe 2)
+│   │   ├── methods/              #     Training Method: transcription_method.py
+│   │   └── asr_config.py asr_stages.py asr_pipeline.py
 │   ├── tts/                      #   family: text-to-speech (tts_piper, tts_qwen)
 │   │   ├── piper_process.py      #     the Piper program (GPL) as a separate process: speak, fit, export
 │   │   ├── qwen_process.py       #     Qwen3-TTS as a separate process (environment/qwen)
@@ -428,6 +435,7 @@ pipeline:
 | `rows`, `score`, `report` | `evaluation_decision`: every question through the head without reasoning and after greedy reasoning; `items.jsonl` per question |
 | `score:<task>`..., `report` | `evaluation_embedding`: one mteb run per task (fingerprint: checkpoint content, task, max_length, mteb version) |
 | `clips`, `traces`, `report` | `evaluation_wakeword`: recordings and ambient WAVs found; the detector's score every 80 ms on all of them under each condition; the threshold sweep and the operating point |
+| `data`, `train`, `validate` | `asr_cohere`: recordings found, checked and split; the shared training loop; the held-out recordings transcribed by the trained model |
 | `data`, `train`, `validate` | `tts_piper`: recordings found and split; `piper.train fit` from the starting checkpoint, exported to `voice.onnx`; the voice reads the held-out texts and the fixed replies, Whisper transcribes them |
 | `data`, `train`, `validate` | `tts_qwen`: the same split; the training clip UTMOS rates most natural becomes the voice (`reference.wav`, `voice.json`); the same listening test |
 | `data`, `features`, `train`, `validate` | `wakeword`: recordings of both classes found and split; noisy windows as embeddings; the detector trained and exported; held-out streams scored every 80 ms |
@@ -452,6 +460,7 @@ pipeline:
 | `llm_decision_sft` | `state`, `questions` (Jev records) or `state`, `question`, `label` (one question per row) | `accuracy`, `nll`, `ece`, and `accuracy/<question key>` when the records ask several questions |
 | `llm_decision_cispo` | same | `accuracy`, `nll`, `ece`, `think_accuracy` (after reasoning) |
 | `embedding_contrastive` | `query`, `positive`, `negative`? | `accuracy` (positive ranked first), `mrr` |
+| `asr_cohere` | `audio` (a WAV file of at most 30 s), `text`, `language`? | `wer`, `cer` (edits per letter or digit; spacing and punctuation do not count) |
 | `tts_piper` | `audio` (a WAV file), `text` | `wer` (Whisper on the voice), `reference_wer` (Whisper on the recordings), `duration_ratio`, `phrase_wer` (the worst-heard fixed reply), `utmos` and `dnsmos_sig`, `dnsmos_bak`, `dnsmos_ovrl` (how clean the voice sounds), `speaker_similarity` (whose voice it is); `reference_` and `phrase_` for the recordings and the replies |
 | `tts_qwen` | the same | the same |
 | `wakeword` | `audio`, `text`? (a positive's must be the phrase) | `recall`, `false_accepts`, `scenario` (phrase then command: one firing, on the phrase) |
@@ -526,6 +535,26 @@ model:
 experiment". Point it at `<experiment>/validate/checkpoint`: that link exists only when the earlier experiment
 passed validation, whereas `train/checkpoint` is there even when it failed. The checkpoint counts by content in
 the fingerprint, so rebuilding the earlier experiment rebuilds the one that continues it.
+
+### Speech recognition recipe (`asr_cohere`)
+
+`asr_cohere` fine-tunes [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache-2.0),
+a Conformer encoder with a Transformer decoder, with the training loop the LLM recipes use: LoRA, accumulation,
+resume and data parallelism work the same.
+
+- **Loss.** Cross-entropy on the transcript and its end-of-text token. The prompt (`language`, `transcript_mode`) is
+  given, not learned.
+- **What stays fixed.** The two word timestamp heads cannot be trained on transcripts and are frozen. They read the
+  encoder, which does train, so check timestamps again before relying on them after a fine-tune. The encoder's batch
+  norm statistics are frozen too: small padded batches would estimate them badly.
+- **Recordings.** 16-bit PCM WAV, resampled to 16 kHz when read. The data stage stops at a missing file, another
+  format or more than 30 seconds: longer audio is split into chunks, which a transcript cannot follow.
+- **Metrics.** `wer` and `cer` count edits over all held-out rows. Prefer `cer` for Korean, Chinese and Japanese:
+  spacing and punctuation do not count in it. Numbers are not normalised: "3" against "three" is an error.
+- **Against the starting model.** `evaluation_custom` with `model.checkpoint: base` scores the model before training
+  on the experiment's own held-out rows (`<experiment>/data/validation.jsonl`).
+- **Full training or LoRA.** The configs train every weight at a low learning rate. `training.adapter` switches to
+  LoRA; which one is better on your recordings has to be measured.
 
 ### Text-to-speech recipe (`tts_piper`)
 
@@ -716,6 +745,9 @@ modeling
 ├── embedding
 │   ├── Model Catalog      bi_encoder
 │   └── Training Method    contrastive
+├── asr
+│   ├── Model Catalog      cohere_transcribe
+│   └── Training Method    transcription
 ├── tts                    one recipe, trained by the Piper program; `model.quality` picks its size
 └── wakeword               one recipe: openWakeWord's dnn head on its frozen features
 ```

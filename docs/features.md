@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| Last Updated | 2026-12-13 |
+| Last Updated | 2026-12-25 |
 
 > `Last Updated` 는 문서 내용이 실제로 바뀐 날만 적는다. 시각은 적지 않는다.
 
@@ -24,6 +24,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 | 기능 ID | 기능 | 진입점 | 상태 |
 |---|---|---|---|
+| `asr_cohere` | Cohere Transcribe 2 음성 인식 모델을 녹음과 텍스트로 미세조정하고 WER, CER 로 검증 | `llmclick run configs/asr/cohere_nano.yaml`, `configs/asr/cohere.yaml`, `POST /api/jobs` | 구현됨(실제 데이터 학습은 미실행) |
 | `data_speech` | 시드 텍스트를 Piper 음성으로 읽혀 Whisper 로 검수한 음성 학습셋 생성 | `llmclick run configs/data/speech.yaml`, `POST /api/jobs` | 구현됨 |
 | `data_synthetic` | 교사 모델로 시드에서 학습 행(SFT, DPO, GRPO, decision 형식) 생성 | `llmclick run configs/data/synthetic.yaml`, `POST /api/jobs` | 구현됨 |
 | `embedding_contrastive` | 임베딩 모델 대조 학습(InfoNCE) | `llmclick run configs/embedding/contrastive.yaml`, `POST /api/jobs` | 구현됨 |
@@ -59,6 +60,48 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 ---
 
 ## 기능별 상세
+
+### asr_cohere: 음성 인식 미세조정
+
+**설명**: 녹음과 텍스트로 Cohere Transcribe 2(2.1B) 또는 2 Nano(456M)를 미세조정한다. 프롬프트(언어, 받아쓰기 방식)는 주어지고 텍스트와 종료 토큰에만 cross-entropy 를 건다. 검증 녹음을 받아써 전체 행 기준 `wer`, `cer` 를 잰다. 학습 루프, LoRA, 재개, 데이터 병렬은 튜닝 공통 모듈을 그대로 쓴다.
+
+**진입점**: `llmclick run configs/asr/cohere_nano.yaml`, `llmclick run configs/asr/cohere.yaml`, `POST /api/jobs`.
+
+**입력과 결과**
+
+| 입력 | 결과 |
+|---|---|
+| 행 `{"audio", "text", "language"?}`(`data_speech` 의 `rows.jsonl`, `metadata.csv`), 소스의 `audio_dir`, `model.architecture: cohere_transcribe`, `method`(`language`, `transcript_mode`) | `train` 체크포인트(프로세서 포함), `validate` 의 `validation.json`(wer, cer)과 검증 통과 시 `checkpoint` 링크 |
+
+**처리 흐름**: `CoherePipeline` 에서 `data`(`RecordingsStage`), `train`, `validate` 순. 학습 전 모델의 점수는 `evaluation_custom` 의 `model.checkpoint: base` 로 잰다.
+
+**구현 파일**
+
+| 파일 | 층 | 역할 |
+|---|---|---|
+| `modeling/asr/__init__.py` | package | 음성 인식 패밀리 |
+| `modeling/asr/asr_pipeline.py` | pipeline | `CoherePipeline` 등록 |
+| `modeling/asr/asr_config.py` | config | `CohereConfig`: 음성 인식 카탈로그와 방법, 오디오 경로 |
+| `modeling/asr/asr_stages.py` | stage | `RecordingsStage`: 녹음을 절대 경로로 찾고, 오디오 내용을 지문에 넣음 |
+| `modeling/asr/methods/__init__.py` | package | 음성 인식 학습 방법 |
+| `modeling/asr/methods/transcription_method.py` | method | 행 검사, 받아쓰기 손실, wer 와 cer 평가 |
+| `modeling/asr/models/__init__.py` | model | `ASR_BACKBONES` 카탈로그 |
+| `modeling/asr/models/cohere_backbone.py` | model | Cohere Transcribe 2 의 프롬프트, 손실, 받아쓰기, 저장 |
+
+**테스트**
+
+| 종류 | 파일 |
+|---|---|
+| 단위 | `tests/unit/test_asr_cohere_transcription_method.py`, `tests/unit/test_asr_cohere_cohere_backbone.py` |
+| 통합 | `tests/integ/test_asr_cohere.py` |
+
+**제약과 미구현**:
+- 녹음은 16비트 PCM WAV, 30초 이하여야 한다. 넘거나 없으면 data 스테이지에서 행 번호와 함께 멈춘다(`modeling/asr/methods/transcription_method.py`).
+- 단어 타임스탬프 헤드는 학습하지 않고 고정한다. 인코더는 바뀌므로 미세조정한 모델의 타임스탬프 정확도는 보장하지 않는다. 인코더의 BatchNorm 통계도 고정한다(`modeling/asr/models/cohere_backbone.py`).
+- `cer` 는 공백과 문장부호를 세지 않는다. 숫자 표기는 정규화하지 않아 "3" 과 "삼" 은 오류로 센다(`modeling/tts/asr_listener.py`).
+- transformers 5.27 이상이 필요하다(`cohere_asr_v2`).
+
+---
 
 ### data_speech: 음성 학습셋 생성
 
@@ -1221,14 +1264,14 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `evaluation/evaluation_config.py` | 평가 대상 모델(`SourceModel`), 행, 측정 설정 | `evaluation_*` 전체 |
 | `evaluation/source_model.py` | 실험 config 재구성과 체크포인트 위치, 또는 Hub 모델 로드 | `evaluation_benchmark`, `evaluation_compare`, `evaluation_custom`, `evaluation_decision`, `evaluation_embedding` |
 | `evaluation/contamination_check.py` | 학습 행과 평가 항목의 정확 일치, n-gram 근사 중복 측정 | `data_synthetic`, `evaluation_benchmark`, `evaluation_compare`, `evaluation_custom`, `evaluation_decision` |
-| `modeling/__init__.py` | modeling 채널 패키지, import 시 레시피 등록 | `llm_*`, `embedding_contrastive`, `tts_*`, `wakeword` |
+| `modeling/__init__.py` | modeling 채널 패키지, import 시 레시피 등록 | `asr_cohere`, `llm_*`, `embedding_contrastive`, `tts_*`, `wakeword` |
 | `modeling/modeling_pipeline.py` | 학습하면 반드시 검증하는 `ModelingPipeline` | `llm_*`, `embedding_contrastive`, `tts_*`, `wakeword` |
 | `modeling/modeling_stages.py` | `TrainStage`, 통과해야 체크포인트 링크를 남기는 `ValidateStage` | `llm_*`, `embedding_contrastive`, `tts_*`, `wakeword` |
 | `modeling/modeling_config.py` | 트래커와 검증 범위 config, 소스 키 | `llm_*`, `embedding_contrastive`, `tts_*`, `wakeword`, `data_*`, `evaluation_*` |
 | `modeling/metric_tracker.py` | wandb 로 학습 지표와 평가 리포트 전송 | `llm_*`, `embedding_contrastive`, `tts_*`, `wakeword`, `evaluation_*` |
 | `modeling/tuning/__init__.py` | 프로세스 내 미세조정 패키지 | `llm_*`, `embedding_contrastive` |
 | `modeling/tuning/tuning_pipeline.py` | `TuningPipeline`: `data`, `train`, `validate` | `llm_*`, `embedding_contrastive` |
-| `modeling/tuning/tuning_stages.py` | `DataStage`, `TuneStage`, `MeasureStage`, 한 프로세스나 여러 프로세스에서 같은 학습 본문 `tune` | `llm_*`, `embedding_contrastive` |
+| `modeling/tuning/tuning_stages.py` | `DataStage`, `TuneStage`, `MeasureStage`, 한 프로세스나 여러 프로세스에서 같은 학습 본문 `tune` | `asr_cohere`, `llm_*`, `embedding_contrastive` |
 | `modeling/tuning/training_loop.py` | 결정적 배치, 누적, 워밍업 후 선형 감쇠, 재개 스냅샷, 프로세스별 배치 몫과 gradient 평균 | `llm_*`, `embedding_contrastive` |
 | `modeling/tuning/data_parallel.py` | `training.devices` 프로세스 실행, 장치 배정, gradient 평균, 첫 프로세스의 진행 전달 | `llm_*`, `embedding_contrastive` |
 | `modeling/tuning/training_method.py` | 학습 방법 기반: 행 검사, 손실, 평가 | `llm_*`, `embedding_contrastive`, `evaluation_custom`, `evaluation_decision` |
@@ -1256,8 +1299,8 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `modeling/tts/tts_config.py` | `PiperConfig`, `QwenConfig`, ASR, Hub 파일 설정 | `tts_piper`, `tts_qwen`, `data_speech` |
 | `modeling/tts/tts_stages.py` | `VoiceDataStage`, `FitStage`, `CloneStage`, `ListenStage` 와 하위 2종 | `tts_piper`, `tts_qwen` |
 | `modeling/tts/quality_rater.py` | UTMOS, DNSMOS P.835, 화자 유사도 | `tts_piper`, `tts_qwen` |
-| `modeling/tts/asr_listener.py` | Whisper 받아쓰기와 WER | `tts_piper`, `tts_qwen`, `data_speech`, `wakeword` |
-| `modeling/tts/audio_file.py` | WAV 위치, 샘플, 리샘플링, 음성 검사 측정 | `tts_piper`, `tts_qwen`, `data_speech`, `wakeword`, `evaluation_wakeword` |
+| `modeling/tts/asr_listener.py` | Whisper 받아쓰기, WER, 편집 거리 | `asr_cohere`, `tts_piper`, `tts_qwen`, `data_speech`, `wakeword` |
+| `modeling/tts/audio_file.py` | WAV 위치, 샘플, 리샘플링, 음성 검사 측정 | `asr_cohere`, `tts_piper`, `tts_qwen`, `data_speech`, `wakeword`, `evaluation_wakeword` |
 | `environment/piper/pyproject.toml` | Piper 실행 환경 의존성 | `tts_piper`, `data_speech` |
 | `environment/piper/uv.lock` | Piper 환경 잠금 파일 | `tts_piper`, `data_speech` |
 | `environment/piper/setup.sh` | `PIPER_PYTHON` 환경 구성 | `tts_piper`, `data_speech` |

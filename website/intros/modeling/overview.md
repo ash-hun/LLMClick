@@ -24,6 +24,7 @@ read and check the rows, train, validate on rows training never saw. Only a mode
 | Merged or quantized LLM | [`llm_merge`](./llm/merge), [`llm_quantize`](./llm/quantize) | checkpoints you already have; nothing is trained | same | one checkpoint, or a GGUF file |
 | Decision model | [`llm_decision_sft`](./decision/sft), [`llm_decision_cispo`](./decision/cispo) | a state and typed questions about it | same, plus a head: `readout` or `pointer` | the checkpoint with a calibrated head |
 | Embedding model | [`embedding_contrastive`](./embedding/contrastive) | query, positive and optional negative texts | `bi_encoder` (Qwen3-Embedding-0.6B) | the checkpoint, pooling included |
+| Speech recognizer | [`asr_cohere`](./speech/asr-cohere) | recordings and their texts | `cohere_transcribe` (Cohere Transcribe 2, 2 Nano) | a `save_pretrained` checkpoint |
 | Voice (TTS) | [`tts_piper`](./speech/tts-piper) | recordings and their texts | a Piper (VITS) checkpoint, `medium` or `high` | `voice.onnx` and fixed replies as WAV |
 | Voice (TTS) | [`tts_qwen`](./speech/tts-qwen) | recordings and their texts | a Qwen3-TTS Base model on MLX | `reference.wav`, `voice.json` and fixed replies as WAV |
 | Wake word detector | [`wakeword`](./speech/wakeword) | recordings of the name and of everything else | openWakeWord's frozen features with a small head | `<phrase>.onnx` for openWakeWord |
@@ -43,6 +44,7 @@ read and check the rows, train, validate on rows training never saw. Only a mode
 - **A state and a question with fixed options** (route, classify, rate): `llm_decision_sft`, then
   `llm_decision_cispo` if reasoning before the decision should help.
 - **Query and document pairs** for retrieval: `embedding_contrastive`.
+- **Recordings and what they say**, to recognize speech: `asr_cohere`.
 - **Recordings of a voice**: `tts_piper`, or `tts_qwen` to clone it without training. **Recordings of a name**: `wakeword`.
 
 No rows yet? The [Data channel](../data/overview) makes them, in the format each recipe reads.

@@ -105,3 +105,15 @@ def tts_config(root: Path, **keys: Any) -> dict[str, Any]:
         "validation": {"max": {"wer": 0.1}},
     }
     return {**base, **keys}
+
+
+def asr_config(root: Path, model: Path, **training: Any) -> dict[str, Any]:
+    """`asr_cohere` on the recordings of `tts_recordings`."""
+    return {
+        "pipeline": {"recipe": "asr_cohere", "name": "ears", "seed": 5, "output_dir": str(root.parent / "output"), "device": "cpu"},
+        "model": {"architecture": "cohere_transcribe", "name": str(model)},
+        "data": {"sources": [{"name": "delimited", "path": str(root / "metadata.csv"), "audio_dir": str(root / "wavs")}],
+                 "validation": 0.34},
+        "method": {"language": "en"},
+        "training": {"lr": 1e-3, "batch_size": 2, "max_length": 32, **training},
+    }

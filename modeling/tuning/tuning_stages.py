@@ -10,7 +10,7 @@ from modeling.modeling_stages import TrainStage, ValidateStage, held_out_positio
 from modeling.tuning.row_sources import SOURCES
 from modeling.tuning.tuning_config import TuningConfig
 from modeling.tuning.training_method import Row, fitting
-from modeling.modeling_config import keyed_identity
+from modeling.modeling_config import Keyed, keyed_identity
 from core.device_selector import Device, resolve_device
 from core.file_store import directory_signature, read_json, read_jsonl, sha256_file, write_jsonl
 from modeling.metric_tracker import History
@@ -29,12 +29,17 @@ class DataStage(Stage[TuningConfig]):
         return [self.config.seed, self.config.recipe, keyed_identity(data.sources), data.validation,
                 self.config.build_method().check_identity()]
 
+    def read(self, source: Keyed) -> list[Row]:
+        """One source's rows; a family whose rows point at other files finds them here."""
+        rows: list[Row] = SOURCES.get(source.name)(source.params)
+        return rows
+
     def run(self, workdir: Path, inputs: dict[str, Outputs]) -> Outputs:
         sources, method = self.config.data.sources, self.config.build_method()
         rows: list[Row] = []
         for index, source in enumerate(sources):
             self.progress.update(index, len(sources), source.name)
-            rows += SOURCES.get(source.name)(source.params)
+            rows += self.read(source)
         self.progress.update(len(sources), len(sources), "checking rows")
         for index, row in enumerate(rows):
             try:

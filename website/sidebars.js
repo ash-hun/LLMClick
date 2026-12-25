@@ -21,7 +21,7 @@ module.exports = {
         ]),
         family('Decision recipes', 'modeling/decision/overview', ['modeling/decision/sft', 'modeling/decision/cispo']),
         'modeling/embedding/contrastive',
-        family('Speech recipes', 'modeling/speech/overview', ['modeling/speech/tts-piper', 'modeling/speech/tts-qwen', 'modeling/speech/wakeword']),
+        family('Speech recipes', 'modeling/speech/overview', ['modeling/speech/asr-cohere', 'modeling/speech/tts-piper', 'modeling/speech/tts-qwen', 'modeling/speech/wakeword']),
         'modeling/extending',
       ],
     },
