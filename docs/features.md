@@ -1099,6 +1099,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | 종류 | 파일 |
 |---|---|
 | 단위 | `tests/unit/test_tts_piper_audio_file.py` |
+| 단위 | `tests/unit/test_tts_piper_piper_process.py` |
 | 단위 | `tests/unit/test_tts_piper_quality_rater.py` |
 | 통합 | `tests/integ/test_tts_piper.py` |
 
@@ -1107,6 +1108,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 - `# idempotent:` Piper 가 cudnn.deterministic 을 꺼 GPU 실행은 비트 단위로 같지 않다. 중단된 실행은 마지막 epoch 스냅샷에서 이어간다(`modeling/tts/tts_stages.py`).
 - `# idempotent:` Piper speak 는 시드 없는 노이즈라 같은 텍스트도 매번 다른 파일이 된다(`modeling/tts/piper_process.py`).
 - `# ponytail:` 취소된 API Job 은 fit 이 끝나야 멈춘다(`modeling/tts/tts_stages.py`).
+- `# ponytail:` Piper 의 export_onnx 를 torch 의 이전 ONNX exporter(`dynamo=False`)로 실행한다. Piper 가 이 옵션을 스스로 정하면 감싼 코드를 지운다(`modeling/tts/piper_process.py`).
 - `# ponytail:` 오디오 지문을 매 실행 디렉터리에서 다시 계산한다. 느려지면 해시 manifest 로 바꾼다(`modeling/tts/tts_stages.py`).
 - `# ponytail:` WER 에 숫자, 약어 정규화가 없고 Whisper 는 앞 30초만 듣는다(`modeling/tts/asr_listener.py`).
 

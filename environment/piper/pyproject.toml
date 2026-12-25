@@ -6,9 +6,8 @@ version = "0.1.0"
 requires-python = "==3.12.*"
 dependencies = [
   "piper-tts[train]==1.8.0",
-  # torch.onnx.export uses the dynamo exporter by default from 2.9 on, and piper's export_onnx fails under it;
-  # the torch advisories fixed in 2.9.1 and later stay open here because of that
-  "torch==2.8.0",
+  # piper's export_onnx needs torch's older ONNX exporter: modeling/tts/piper_process.py selects it
+  "torch==2.14.0",
   # cythonize needs it to build monotonic_align
   "setuptools>=75",
 ]
