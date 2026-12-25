@@ -177,6 +177,7 @@ class CommandLineTeacher(Teacher):
     def __init__(self, params: dict[str, Any]) -> None:
         super().__init__(params)
         self.workdir: tempfile.TemporaryDirectory[str] | None = None
+        self.lock = threading.Lock()  # concurrent first calls must share one directory: a replaced one is deleted in use
 
     def identity(self) -> dict[str, Any]:
         return {"name": self.name, "model": self.model, **{k: v for k, v in self.params.items() if k not in CLI_LOCAL}}
@@ -184,9 +185,10 @@ class CommandLineTeacher(Teacher):
     def cwd(self) -> str:
         if self.params.get("cwd"):
             return str(self.params["cwd"])
-        if self.workdir is None:
-            self.workdir = tempfile.TemporaryDirectory(prefix="llmclick-teacher-")
-        return self.workdir.name
+        with self.lock:
+            if self.workdir is None:
+                self.workdir = tempfile.TemporaryDirectory(prefix="llmclick-teacher-")
+            return self.workdir.name
 
     def run(self, args: list[str], prompt: str) -> str:
         return run_cli(args, prompt, float(self.params.get("timeout", 600)), self.cwd())

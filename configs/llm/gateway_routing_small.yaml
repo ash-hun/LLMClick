@@ -1,0 +1,35 @@
+# The smaller candidate for the gateway routing model: configs/llm/gateway_routing.yaml with Qwen3-0.6B, everything
+# else equal, so configs/evaluation/gateway_routing_compare.yaml measures the model alone. In the `route` experiment
+# it was as accurate as Qwen3.5-0.8B at about a quarter of the latency.
+pipeline:
+  recipe: llm_decision_sft
+  name: gateway-routing-qwen3-0.6b
+  seed: 20261211
+  output_dir: ./output
+
+model:
+  architecture: transformer
+  name: Qwen/Qwen3-0.6B
+  revision: c1899de289a04d12100db370d81485cdf75e47ca
+  head: readout
+
+data:
+  sources:                          # both halves: Claude's requests labelled by GPT, GPT's labelled by Claude
+    - {name: local_jsonl, path: output/gateway-routing-claude-4366cb77/select/rows.jsonl, exclude: output/gateway_review/held_out.jsonl}
+    - {name: local_jsonl, path: output/gateway-routing-gpt-d7961e5c/select/rows.jsonl, exclude: output/gateway_review/held_out.jsonl}
+  validation: 0.1
+
+method:
+  think_fraction: 0
+  head_lr: 1.0e-4
+  calibration: 0.1                  # the probabilities are calibrated: a low confidence can route to a bigger model
+
+training:
+  epochs: 2
+  lr: 5.0e-5                        # as configs/llm/route.yaml, the LoRA decision run that reached 0.99; 5e-6 is for full tuning
+  batch_size: 8                     # counts questions: two per record
+  max_length: 4096                  # a request and the first 500 characters of each file; only the longest rows come near
+  adapter: {name: lora, r: 16, alpha: 32}
+
+validation:
+  min: {accuracy/task: 0.85}        # the target, here on held-out synthetic rows; the human set decides

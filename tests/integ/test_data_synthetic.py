@@ -1,6 +1,7 @@
 """`data_synthetic` end to end with a deterministic fake teacher: every stage is cached, resumable and the same twice."""
 
 import json
+import threading
 from typing import Any
 from pathlib import Path
 
@@ -127,6 +128,36 @@ def test_the_budget_stops_before_the_call_that_would_exceed_it(tmp_path: Path) -
     Fake.calls = []
     result = pipeline_runner.build(config(tmp_path, budget={"max_usd": 1.0})).run()  # the budget is not part of the identity
     assert result["stages"]["respond"]["calls"] == 8 and len(Fake.calls) == 8 - answered
+
+
+def test_concurrent_calls_overlap_and_give_the_same_rows_and_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    together = threading.Barrier(3, timeout=20)
+
+    class Meeting(Fake):
+        def complete(self, messages: list[dict[str, str]], **keys: Any) -> Completion:
+            if "What is" in messages[-1]["content"] and "Rewrite" not in messages[-1]["content"]:
+                together.wait()  # breaks unless three calls are in flight at once
+            return super().complete(messages, **keys)
+
+    def body(out: Path, name: str, calls: int) -> dict[str, Any]:
+        return config(out, respond={"answers_per_question": 3, "teacher": {"name": name, "model": "m"}}, budget={"concurrent_calls": calls})
+
+    monkeypatch.setitem(TEACHERS._items, "meeting", Meeting)
+    parallel = pipeline_runner.build(body(tmp_path / "a", "meeting", 3)).run()
+    serial = pipeline_runner.build(body(tmp_path / "b", "fake", 1)).run()
+    texts = [[json.loads(line)["text"] for line in Path(run["stages"]["respond"]["rows"]).read_text().splitlines()] for run in (parallel, serial)]
+    assert len(texts[0]) == 12 and sorted(texts[0]) == sorted(texts[1])
+    assert pipeline_runner.build(body(tmp_path, "fake", 1)).experiment.key == pipeline_runner.build(body(tmp_path, "fake", 3)).experiment.key
+
+
+def test_a_failed_concurrent_call_ends_the_run_and_keeps_the_answers(tmp_path: Path) -> None:
+    body = config(tmp_path, budget={"concurrent_calls": 3})
+    Fake.fail_after = 9
+    with pytest.raises(ConnectionError):
+        pipeline_runner.build(body).run()
+    Fake.calls, Fake.fail_after = [], None
+    result = pipeline_runner.build(body).run()
+    assert 0 < len(Fake.calls) < 8 and result["stages"]["respond"]["calls"] == 8
 
 
 def test_evolve_operators_elimination_and_judge_gain(tmp_path: Path) -> None:

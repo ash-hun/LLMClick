@@ -7,7 +7,8 @@ from typing import Any, ClassVar
 
 from core.recipe_registry import Registry
 from core.stage_base import Outputs, Stage
-from data.data_config import SeedConfig
+from data.data_config import SeedConfig, SyntheticConfig
+from data.concurrent_calls import in_order
 from data.row_store import Row, cached, keep, key, read_rows, trail, write_rows
 from data.teacher_client import Teacher, teacher_from
 
@@ -96,16 +97,29 @@ def conversation(history: list[dict[str, str]]) -> str:
     return "\n".join(f"User: {turn['user']}\nAssistant: {turn['assistant']}" for turn in history)
 
 
+def usable(attachments: list[Any], kinds: list[str]) -> list[dict[str, Any]]:
+    """The attachment entries of a known kind with a positive size."""
+    return [entry for entry in attachments if isinstance(entry, dict) and entry.get("type") in kinds
+            and isinstance(entry.get("tokens"), (int, float)) and not isinstance(entry["tokens"], bool) and entry["tokens"] > 0]
+
+
 def attachment_line(attachments: list[Any], kinds: list[str]) -> str:
     """Pure: a request's attachments as the line its state carries, "Attachments: spreadsheet (4200 tokens)": the kind
-    and the size only, never the content. An entry of another kind or without a positive size is dropped; "" when
-    none is left."""
-    parts = []
-    for entry in attachments:
-        size = entry.get("tokens") if isinstance(entry, dict) else None
-        if isinstance(entry, dict) and entry.get("type") in kinds and isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0:
-            parts.append(f"{entry['type']} ({int(size)} tokens)")
+    and the size. An entry of another kind or without a positive size is dropped; "" when none is left."""
+    parts = [f"{entry['type']} ({int(entry['tokens'])} tokens)" for entry in usable(attachments, kinds)]
     return ATTACHMENTS + ", ".join(parts) if parts else ""
+
+
+def attachment_block(attachments: list[Any], kinds: list[str], chars: int) -> str:
+    """Pure: the attachment line, then for every file with text a "--- pdf ---" line and the first `chars` characters
+    of its `content`. The size in the line stays the whole file's, so a cut file still reads as long; 0 leaves the
+    line alone."""
+    blocks = [attachment_line(attachments, kinds)]
+    for entry in usable(attachments, kinds) if chars else []:
+        content = str(entry.get("content") or "").strip()[:chars].rstrip()
+        if content:
+            blocks.append(f"--- {entry['type']} ---\n{content}")
+    return "\n".join(blocks)
 
 
 def json_array(text: str) -> list[Any]:
@@ -125,9 +139,13 @@ def labelled_requests(teacher: Teacher | None, seed: Row, index: int, params: di
     not the others'. Each prompt carries its option as `answer` and the turns before it as `context`, so the option
     can depend on the conversation. `languages` and `history` (turns before the request, e.g. [0, 1, 2]) turn by
     index: `per_seed` prompts cover every combination in turn. With `attachments` (the kinds of file a request may
-    refer to), the teacher attaches one to some requests, and its kind and size open the `context`."""
+    refer to), the teacher attaches one to some requests, and its kind and size open the `context`; with
+    `attachment_chars` it also writes how each file begins, and that many characters of it follow. `topics` (fields
+    the requests come from) and `levels` (how hard they are, in words) turn by index too, because a teacher asked the
+    same thing twice writes about the same few subjects; a seed starts at its own topic, so no topic is tied to one level."""
     labels: dict[str, str] = params.get("labels") or {}
     kinds = [str(kind) for kind in params.get("attachments") or []]
+    chars = int(params.get("attachment_chars", 0))
     if seed["kind"] not in labels:
         raise ValueError(f"seed kind {seed['kind']!r} is not one of prompts.params.labels {list(labels)}")
     languages = params.get("languages") or [params.get("language", "English")]
@@ -140,11 +158,20 @@ def labelled_requests(teacher: Teacher | None, seed: Row, index: int, params: di
     attached = (f'Some requests refer to a file the user attaches: give it as "attachments", one entry per file with its '
                 f'"type" (one of {", ".join(kinds)}) and "tokens" (its length in tokens), and leave "attachments" empty for '
                 f'the others. ' if kinds else "")
+    if kinds and chars:
+        attached += (f'Give every file a "content" too: the text the file really begins with, up to {chars} characters, as a '
+                     'text extractor returns it (rows of a table, clauses, code, slide text), with concrete names and figures '
+                     'that fit the request. "tokens" is the length of the whole file, so a longer file simply breaks off; do '
+                     'not say so. For an image, the text visible in it, or "". ')
+    topics, levels = params.get("topics") or [], params.get("levels") or []
+    first = sum(ord(c) for c in seed["id"])
+    steer = ((f"The requests come from this field: {topics[(first + index) % len(topics)]}. " if topics else "")
+             + (f"As far as the situation allows, they are {levels[index % len(levels)]}. " if levels else ""))
     shape = ('[{"history": [{"user": "...", "assistant": "..."}], "request": "..."'
-             + (', "attachments": [{"type": "...", "tokens": 1234}]' if kinds else "") + "}]")
+             + (', "attachments": [{"type": "...", "tokens": 1234' + (', "content": "..."' if chars else "") + "}]" if kinds else "") + "}]")
     text = ask([{"role": "user", "content": f"An assistant decides, for every request it gets, which of these applies:\n{options}\n\n"
                                             f"Write {count} different examples of a request a user would say or type to the "
-                                            f"assistant in this situation: {seed['text']}. {before}{attached}Each request must "
+                                            f"assistant in this situation: {seed['text']}. {steer}{before}{attached}Each request must "
                                             f"clearly be '{seed['kind']}' and none of the other options. Vary the length, wording "
                                             f"and register, as people really talk to an assistant. Write them in {language}. Reply "
                                             f"with a JSON array only, {shape}, with exactly {turns} item(s) in every history."}])
@@ -154,7 +181,7 @@ def labelled_requests(teacher: Teacher | None, seed: Row, index: int, params: di
             continue
         history = [turn for turn in example.get("history") or [] if isinstance(turn, dict) and turn.get("user") and turn.get("assistant")]
         attachments: list[Any] = example["attachments"] if isinstance(example.get("attachments"), list) else []
-        parts = [conversation(history[-turns:]) if turns else "", attachment_line(attachments, kinds) if kinds else ""]
+        parts = [conversation(history[-turns:]) if turns else "", attachment_block(attachments, kinds, chars) if kinds else ""]
         context = "\n\n".join(part for part in parts if part)
         rows.append({"instruction": str(example["request"]).strip(), "answer": seed["kind"], "language": language,
                      "turns": turns, **({"context": context} if context else {})})
@@ -189,23 +216,34 @@ class PromptsStage(Stage[SeedConfig]):
     def identity(self) -> Any:
         return [super().identity(), teacher_from(self.config.teacher).identity() if self.config.teacher else None]
 
+    def concurrent_calls(self) -> int:
+        """`budget.concurrent_calls`, for the recipes that have a budget; the speech recipe has none."""
+        return self.config.budget.concurrent_calls if isinstance(self.config, SyntheticConfig) else 1
+
     def run(self, workdir: Path, inputs: dict[str, Outputs]) -> Outputs:
         config, settings = self.config, self.config.prompts
         teacher = teacher_from(config.teacher) if config.teacher else None
         generator = GENERATORS.get(settings.generator)
         seeds = read_rows(Path(inputs["seeds"]["rows"]))
         rows: list[Row] = []
-        calls = empty = 0
-        jobs = [(seed, index) for seed in seeds for index in range(settings.per_seed)]
-        for done, (seed, index) in enumerate(jobs):
-            self.progress.update(done, len(jobs), settings.generator)
+        built: list[str] = []
+        empty = 0
+        jobs = list(enumerate((seed, index) for seed in seeds for index in range(settings.per_seed)))
+
+        def ask_for(job: tuple[int, tuple[Row, int]]) -> tuple[Row, str, Row]:
+            """One generator job's (seed, key, cache entry), from the cache or the teacher."""
+            done, (seed, index) = job
             identifier = key("prompt", seed["id"], settings.generator, index, settings.params)
             entry = cached(workdir / "cache", identifier)
             if entry is None:
                 ask = Calls(teacher, settings.max_tokens, settings.temperature, config.seed + done)
                 made = generator(teacher, seed, index, settings.params, ask)
                 entry = keep(workdir / "cache", identifier, {"made": made, "cost": ask.cost})
-                calls += 1
+                built.append(identifier)
+            return seed, identifier, entry
+
+        for seed, identifier, entry in in_order(ask_for, jobs, self.concurrent_calls(),
+                                          lambda done: self.progress.update(done, len(jobs), settings.generator)):
             for position, made_row in enumerate(entry["made"]):
                 instruction = str(made_row["instruction"]).strip()
                 if not instruction:
@@ -219,7 +257,7 @@ class PromptsStage(Stage[SeedConfig]):
         write_rows(workdir / PROMPTS, rows)
         if not rows:
             raise ValueError(f"the generator produced no usable prompts from {len(seeds)} seeds ({empty} empty); check the teacher's answers in cache/")
-        summary = {"count": len(rows), "seeds": len(seeds), "generated_now": calls, "empty": empty, **spend(workdir)}
+        summary = {"count": len(rows), "seeds": len(seeds), "generated_now": len(built), "empty": empty, **spend(workdir)}
         return {"rows": str(workdir / PROMPTS), **summary, "trail": trail(inputs, self.name, summary)}
 
 

@@ -19,7 +19,7 @@ class Keyed(BaseModel):
         return dict(self.model_extra or {})
 
 
-FILE_KEYS = ("path", "config")  # params of a registry entry that name a local file it reads
+FILE_KEYS = ("path", "config", "exclude")  # params of a registry entry that name a local file it reads
 
 
 def local_paths(entries: list[Keyed], keys: tuple[str, ...] = FILE_KEYS) -> list[str]:
@@ -33,8 +33,8 @@ def keyed_identity(entries: list[Keyed]) -> list[Any]:
         path = entry.params.get(key)
         return sha256_file(Path(path)) if path and Path(path).is_file() else None
 
-    return [[entry.model_dump(mode="json"), content(entry, "path"), *([content(entry, "config")] if entry.params.get("config") else [])]
-            for entry in entries]
+    return [[entry.model_dump(mode="json"), content(entry, "path"),
+             *(content(entry, key) for key in FILE_KEYS[1:] if entry.params.get(key))] for entry in entries]
 
 
 class TrackerConfig(Section):

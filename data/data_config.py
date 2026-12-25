@@ -129,6 +129,8 @@ class SelectSettings(Section):
 
 class BudgetSettings(Section):
     max_usd: float | None = Field(default=None, ge=0, description="Stop before a teacher call would exceed this spend")
+    concurrent_calls: int = Field(default=1, ge=1, le=16, description="Teacher calls `prompts` and `respond` make at once; calls "
+                                                                      "already running when the budget is reached still finish")
 
 
 class SeedConfig(BaseConfig):

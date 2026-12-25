@@ -7,7 +7,7 @@ import yaml
 
 from core.file_store import read_jsonl
 from data.data_config import SyntheticConfig
-from data.prompts_stage import attachment_line
+from data.prompts_stage import attachment_block
 from data.select_stage import decision_row
 from modeling.tuning.row_sources import SOURCES, Row
 
@@ -23,22 +23,23 @@ def synthetic_settings(path: str) -> SyntheticConfig:
 
 @SOURCES.register("decision_requests")
 def decision_requests(params: dict[str, Any]) -> list[Row]:
-    """params: path (rows {"instruction", "attachments"?: [{"type", "tokens"}], "id"?, and one key per question name
-    holding its label), config (the data_synthetic config whose questions, criteria and attachment kinds the rows
+    """params: path (rows {"instruction", "attachments"?: [{"type", "tokens", "content"?}], "id"?, and one key per question
+    name holding its label), config (the data_synthetic config whose questions, criteria and attachment kinds the rows
     take, so an evaluation set reads exactly as the training rows do), limit?."""
     settings = synthetic_settings(str(params["config"]))
     decision, scored = settings.select.decision, settings.select.scored
     assert decision is not None  # synthetic_settings checked
     kinds = [str(kind) for kind in settings.prompts.params.get("attachments") or []]
+    chars = int(settings.prompts.params.get("attachment_chars", 0))
     rows: list[Row] = []
     for index, given in enumerate(read_jsonl(Path(params["path"]))[: params.get("limit")]):
         try:
             prompt: Row = {"instruction": str(given["instruction"]).strip(), "answer": given.get(decision.name)}
             if scored is not None:
                 prompt["labels"] = {scored.name: given.get(scored.name)}
-            line = attachment_line(given.get("attachments") or [], kinds)
-            if line:
-                prompt["context"] = line
+            block = attachment_block(given.get("attachments") or [], kinds, chars)
+            if block:
+                prompt["context"] = block
             made = decision_row(prompt, decision, scored)
         except (KeyError, ValueError) as error:
             raise ValueError(f"row {index} of {params['path']}: {error}") from None
