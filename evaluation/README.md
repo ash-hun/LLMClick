@@ -109,6 +109,11 @@ acc, prompt_level_strict_acc, f1, ...), its standard error and item count; per r
 the two measurements, false when inside (the Markdown marks it `~`: not decided), null when no standard error exists
 (the recipes' own metrics; marked `?`). `axes.svg` is the polygon chart, `summary.md` the tables.
 
+For decision runs the report adds two blocks per mode. `decision_pairs` compares every pair of runs on the questions both
+answered, matched by the rows' `id`: the accuracy difference and its 95% interval, `decided` when the difference is
+larger. Rows without an `id`, or with one used twice, give no pairs. `decision_mistakes` holds, per question, each
+confusion (`label -> answer`) as the share of that label's items; the summary lists the twelve most frequent.
+
 ## Built: `evaluation_decision`
 
 ```yaml
@@ -127,7 +132,8 @@ downloaded once from the JevBench repository (`fstandhartinger/jevbench`, MIT; 4
 reasoning. The report holds per mode (`nothink`, `think`): accuracy, NLL, ECE (calibrated with the checkpoint's
 temperature), reasoning tokens, the share of chains that closed themselves, latency per question (p50, p95 at the
 batch size used) and, when rows carry tiers, per tier the accuracy against the chance level of its option counts
-and the chance-corrected share. `items.jsonl` keeps every question's prediction, confidence and timing.
+and the chance-corrected share. When the rows ask several questions, `by_question` holds each one's accuracy and, in `by_label`, every
+label's recall and precision. `items.jsonl` keeps every question's prediction, confidence and timing.
 Not yet: the JevBench coherence suite on the Hub (`JevBench/jevbench`, a different benchmark: metamorphic relations
 between rewordings), and the Jeeves transfer panel (MMLU, PAWS, QNLI, SciQ, TweetEval, Emotion as decision rows),
 which the Data channel's converters will produce. The sealed judge tier is not public.

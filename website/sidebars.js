@@ -1,6 +1,7 @@
 /** @type {import('@docusaurus/plugin-content-docs').SidebarsConfig} */
 // Each channel opens with its overview (what it covers and how it flows), then goes down to one page per recipe.
 const family = (label, overview, items) => ({type: 'category', label, link: {type: 'doc', id: overview}, items});
+const group = (label, items) => ({type: 'category', label, items});
 
 module.exports = {
   docs: [
@@ -11,7 +12,13 @@ module.exports = {
       label: 'Modeling',
       items: [
         'modeling/overview',
-        family('LLM recipes', 'modeling/llm/overview', ['modeling/llm/sft', 'modeling/llm/instruction', 'modeling/llm/dpo', 'modeling/llm/grpo']),
+        family('LLM recipes', 'modeling/llm/overview', [
+          group('Examples and text', ['modeling/llm/sft', 'modeling/llm/instruction', 'modeling/llm/pretrain', 'modeling/llm/tokenizer']),
+          group('Preferences', ['modeling/llm/dpo', 'modeling/llm/orpo', 'modeling/llm/simpo', 'modeling/llm/kto']),
+          group('Rewards', ['modeling/llm/grpo', 'modeling/llm/agent-rl', 'modeling/llm/reward']),
+          group('Distillation', ['modeling/llm/on-policy-distillation', 'modeling/llm/multi-teacher-on-policy-distillation']),
+          group('Merge and quantize', ['modeling/llm/merge', 'modeling/llm/quantize']),
+        ]),
         family('Decision recipes', 'modeling/decision/overview', ['modeling/decision/sft', 'modeling/decision/cispo']),
         'modeling/embedding/contrastive',
         family('Speech recipes', 'modeling/speech/overview', ['modeling/speech/tts-piper', 'modeling/speech/tts-qwen', 'modeling/speech/wakeword']),
@@ -22,7 +29,7 @@ module.exports = {
       type: 'category',
       label: 'Evaluation',
       items: [
-        'evaluation/overview', 'evaluation/benchmark', 'evaluation/llm-performance', 'evaluation/custom', 'evaluation/compare', 'evaluation/decision',
+        'evaluation/overview', 'evaluation/model-performance', 'evaluation/llm-performance', 'evaluation/benchmark', 'evaluation/custom', 'evaluation/compare', 'evaluation/decision',
         'evaluation/embedding', 'evaluation/wakeword', 'evaluation/contamination', 'evaluation/design', 'evaluation/survey',
       ],
     },
@@ -42,7 +49,7 @@ module.exports = {
       items: [
         'experiments/overview',
         family('Decoder LLM', 'experiments/decoder-llm/overview', ['experiments/decoder-llm/jarvis-router']),
-        family('Hybrid LLM (Gated DeltaNet)', 'experiments/hybrid-llm/overview', []),
+        family('Hybrid LLM (Gated DeltaNet)', 'experiments/hybrid-llm/overview', ['experiments/hybrid-llm/gateway-router']),
         family('Speech models', 'experiments/speech/overview', ['experiments/speech/jarvis-agent']),
       ],
     },

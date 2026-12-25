@@ -15,7 +15,7 @@ step and what it cost. Today rows are made by a teacher model from seeds; conver
 
 | Recipe | Makes | For | Shipped configs |
 |---|---|---|---|
-| [`data_synthetic`](./synthetic) | conversations, instruction rows, preference pairs, prompts with answers, decision questions | `llm_sft`, `llm_dpo`, `llm_grpo`, `llm_decision_sft` (`select.assemble`: `sft`, `dpo`, `grpo`, `decision`) | `data/synthetic.yaml` (Korean conversations), `data/route.yaml` (router decisions) |
+| [`data_synthetic`](./synthetic) | conversations, instruction rows, preference pairs, prompts with answers, decision questions | `llm_sft`, `llm_dpo`, `llm_kto`, `llm_grpo`, `llm_decision_sft` (`select.assemble`: `sft`, `dpo`, `kto`, `grpo`, `decision`) | `data/synthetic.yaml` (Korean conversations), `data/route.yaml` (router decisions), `data/gateway_routing_*.yaml` (task and complexity of work requests) |
 | [`data_speech`](./speech) | recordings with their texts, checked by Whisper | `tts_piper`, `wakeword`, `evaluation_wakeword` | `data/speech.yaml`, `data/wake_*.yaml`, `data/wake_eval_*.yaml` |
 | `data_open` (designed, not built) | rows converted from open datasets | every recipe | |
 
@@ -25,6 +25,7 @@ step and what it cost. Today rows are made by a teacher model from seeds; conver
 |---|---|---|
 | `anthropic` | the Anthropic API (`ANTHROPIC_API_KEY`) | from a price table or `price: [in, out]` per million tokens |
 | `openai` | any chat-completions server: OpenAI, vLLM, LM Studio, gateways (`base_url`); reasoning models with `reasoning_effort` | the same |
+| `claude_cli`, `codex_cli` | the Claude Code and Codex command line tools logged in on the machine; no API key | your subscription; the budget counts list prices |
 | `ollama` | a local Ollama server | free |
 | `local` | a checkpoint Modeling trained, or a Hub model | free |
 

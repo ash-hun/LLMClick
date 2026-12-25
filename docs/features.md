@@ -33,7 +33,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `evaluation_decision` | decision 모델을 Jev 행 또는 JevBench 티어에서 채점 | `llmclick run configs/evaluation/decision.yaml`, `POST /api/jobs` | 구현됨 |
 | `evaluation_embedding` | 임베딩 모델을 MTEB 태스크로 채점 | `llmclick run configs/evaluation/embedding.yaml`, `POST /api/jobs` | 구현됨 |
 | `evaluation_wakeword` | 웨이크워드 검출기의 미검출률과 시간당 오수락 측정 | `llmclick run configs/evaluation/wakeword.yaml`, `POST /api/jobs` | 구현됨 |
-| `gateway_routing` | 한국어 업무 요청의 과제 라벨(11개)과 복잡도(3개)를 한 번의 forward 로 확률과 함께 내는 decision model: 합성 데이터 생성, 학습, 사람 평가셋 채점의 config 사슬 | `llmclick run configs/data/gateway_routing_claude.yaml`, `configs/data/gateway_routing_gpt.yaml`, `configs/llm/gateway_routing.yaml`, `configs/evaluation/gateway_routing.yaml`, `POST /api/jobs` | 구현됨(합성 데이터 생성과 실제 모델 학습은 미실행) |
+| `gateway_routing` | 한국어 업무 요청의 과제 라벨(11개)과 복잡도(3개)를 한 번의 forward 로 확률과 함께 내는 decision model: 합성 데이터 생성, 학습, 사람 평가셋 채점의 config 사슬 | `llmclick run configs/data/gateway_routing_claude.yaml`, `configs/data/gateway_routing_gpt.yaml`, `configs/llm/gateway_routing.yaml`, `configs/evaluation/gateway_routing.yaml`, `POST /api/jobs` | 구현됨(데이터 생성, 학습, 두 후보 비교까지 실행. 사람 평가셋 채점은 미실행) |
 | `job_api` | config 검증, 백그라운드 Job 실행과 조회, 평가 리포트 조회, 레시피 목록 | `POST /api/jobs` 외 [job_api](#job_api-http-job-api) 참조 | 구현됨 |
 | `llm_agent_rl` | 여러 턴 동안 환경의 도구를 호출하며 답하는 agentic RL(궤적 단위 GRPO) | `llmclick run configs/llm/agent_rl.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_decision_cispo` | decision 헤드 LLM 의 추론 강화(CISPO) | `llmclick run configs/llm/decision_cispo.yaml`, `POST /api/jobs` | 구현됨 |
@@ -420,7 +420,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 **제약과 미구현**:
 - 데이터 총량은 3,000개 이하로 정했다(2026-12-23).
-- 데이터는 시드 3개로 줄인 시험 실행만 했다(2026-12-23, 절반마다 요청 18개). 라벨 교사가 시드의 과제 라벨에 동의한 비율은 36개 중 35개, 복잡도는 `low` 5, `medium` 15, `high` 16개였다. `topics` 와 `levels` 를 넣기 전에는 9, 23, 4개였고 같은 시드의 두 호출이 같은 소재(이사할 집 고르기, 조선 시대 과거 시험)를 되풀이했다.
+- 전체 생성 전에 시드 3개로 줄인 시험 실행을 했다(2026-12-23, 절반마다 요청 18개). 라벨 교사가 시드의 과제 라벨에 동의한 비율은 36개 중 35개, 복잡도는 `low` 5, `medium` 15, `high` 16개였다. `topics` 와 `levels` 를 넣기 전에는 9, 23, 4개였고 같은 시드의 두 호출이 같은 소재(이사할 집 고르기, 조선 시대 과거 시험)를 되풀이했다.
 - 학습과 비교는 2026-12-25에 A100 80GB 한 장에서 돌렸다(실험 `gateway-routing-qwen3.5-0.8b-88e7a275`, `gateway-routing-qwen3-0.6b-909503bb`, `gateway-routing-candidates-80eb0fe7`). 학습에서 뺀 200개에서 과제 정확도는 Qwen3.5-0.8B 0.960, Qwen3-0.6B 0.965, 학습 전 0.140이고, 복잡도 정확도는 0.820, 0.800, 0.275다. 두 후보의 차이는 과제와 복잡도 모두 95% 구간 안이다. `high` 를 `low` 로 답한 경우는 두 후보 모두 없다. 질문 하나의 p50 지연은 0.050초와 0.053초이고, 요청 하나는 질문 두 개다.
 - 위 점수의 정답은 두 교사 모델의 라벨이다. 사람이 단 라벨과 실제 사용자 요청에서는 재지 않았다.
 - 두 모델을 A100 80GB 에서 동시에 학습하면 메모리가 79GB 까지 차므로 차례로 돌린다.
@@ -1263,5 +1263,6 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `compose.yaml` | 커밋 태그 이미지로 서비스 실행, `/health` 헬스체크, 포트는 loopback 만 | 전체 |
 | `compose.gpu.yaml` | NVIDIA GPU 를 서비스에 붙이고 `quantize` extra 로 빌드하는 compose 덧붙임 파일 | 전체, QLoRA, `llm_quantize` |
 | `environment/.env.sample` | 환경 변수 예시 | 전체 |
+| `website/scripts/sync.py` | 문서 사이트 생성: `website/intros/` 의 글, README 의 절, 코드에서 뽑은 레퍼런스, `website/data/*.yaml` 의 점수로 그린 다각형 차트 | 전체 |
 
-공통 모듈의 테스트: 단위 `tests/unit/test_framework_file_store.py`, `tests/unit/test_framework_logger.py`, `tests/unit/test_framework_recipe_registry.py`, `tests/unit/test_framework_settings.py`, `tests/unit/test_framework_config_schema.py`, `tests/unit/test_framework_modeling_stages.py`, 통합 `tests/integ/test_framework.py`. 테스트 보조: `tests/conftest.py`(외부 접속 차단, `CORPUS` 에 고정한 샘플 파일로 만든 작은 무작위 LM, 공유 fixture), `tests/recipe_inputs.py`(레시피별 config 와 입력 행), `tests/recipe_fakes.py`(가짜 wandb, lm-evaluation-harness), `tests/speech_fakes.py`(가짜 Piper, Whisper, openWakeWord 전처리).
+공통 모듈의 테스트: 단위 `tests/unit/test_framework_file_store.py`, `tests/unit/test_framework_logger.py`, `tests/unit/test_framework_recipe_registry.py`, `tests/unit/test_framework_settings.py`, `tests/unit/test_framework_config_schema.py`, `tests/unit/test_framework_modeling_stages.py`, `tests/unit/test_framework_website_pages.py`(모든 레시피에 문서 페이지가 있는지, 메뉴와 페이지 목록이 같은지), 통합 `tests/integ/test_framework.py`. 테스트 보조: `tests/conftest.py`(외부 접속 차단, `CORPUS` 에 고정한 샘플 파일로 만든 작은 무작위 LM, 공유 fixture), `tests/recipe_inputs.py`(레시피별 config 와 입력 행), `tests/recipe_fakes.py`(가짜 wandb, lm-evaluation-harness), `tests/speech_fakes.py`(가짜 Piper, Whisper, openWakeWord 전처리).

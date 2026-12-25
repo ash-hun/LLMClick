@@ -12,6 +12,7 @@ projections too. On a Mac without the fused kernels, its linear-attention layers
 
 | Experiment | Role of the hybrid model | Result |
 |---|---|---|
+| [Gateway router](./gateway-router) | one of two trained candidates, beside Qwen3-0.6B | task 0.960 and complexity 0.820 on 200 generated requests; not separable from Qwen3-0.6B, and as fast on an A100 |
 | [Jarvis inner-thought router](../decoder-llm/jarvis-router) | the backbone compared with Qwen3-0.6B | 166 of 167 held-out, ECE 0.006, 0.30 s a request; not chosen, because its one boundary mistake was sure (0.997) and it was four times slower |
 
-No experiment ships a hybrid model yet; the first one gets its page here.
+The two latencies differ because of the hardware: on the Mac the linear-attention layers run the slower fallback.

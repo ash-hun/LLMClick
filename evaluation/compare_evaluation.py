@@ -2,6 +2,7 @@
 table, the difference to the base with its uncertainty, a polygon chart, a Markdown summary."""
 
 import math
+from html import escape
 from pathlib import Path
 from itertools import combinations
 from collections import Counter
@@ -129,28 +130,34 @@ def mistakes(records: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
 def polygon_chart(axes: dict[str, dict[str, float]], labels: list[str]) -> str:
     """One polygon per run over the axes (values 0..1), as a small self-contained SVG."""
     names = list(axes)
-    size, center, radius = 360, 180.0, 120.0
+    width, height, radius = 640, 360, 120.0
+    across, down = 235.0, 180.0  # the centre: room on both sides for axis names, and the legend on the right
     colors = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4b5563"]
 
     def point(index: int, value: float) -> tuple[float, float]:
         angle = -math.pi / 2 + 2 * math.pi * index / max(len(names), 1)
-        return center + radius * value * math.cos(angle), center + radius * value * math.sin(angle)
+        return across + radius * value * math.cos(angle), down + radius * value * math.sin(angle)
 
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size + 160} {size}" font-family="sans-serif" font-size="11">']
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="11">']
     for ring in (0.25, 0.5, 0.75, 1.0):
         ring_points = " ".join(f"{x:.1f},{y:.1f}" for x, y in (point(i, ring) for i in range(len(names))))
         parts.append(f'<polygon points="{ring_points}" fill="none" stroke="#9ca3af" stroke-width="0.5"/>')
     for index, name in enumerate(names):
         x, y = point(index, 1.0)
-        lx, ly = point(index, 1.12)
-        parts.append(f'<line x1="{center}" y1="{center}" x2="{x:.1f}" y2="{y:.1f}" stroke="#9ca3af" stroke-width="0.5"/>')
-        parts.append(f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="middle" fill="#374151">{name}</text>')
+        lx, ly = point(index, 1.08)
+        # a name grows away from the chart, so a long one covers neither the polygons nor its neighbour
+        anchor = "middle" if abs(lx - across) < 1 else "start" if lx > across else "end"
+        lines = name.replace(" (", "\n(", 1).split("\n")
+        first = ly - 12 * (len(lines) - 1) if ly < down - radius else ly + 4
+        parts.append(f'<line x1="{across}" y1="{down}" x2="{x:.1f}" y2="{y:.1f}" stroke="#9ca3af" stroke-width="0.5"/>')
+        parts += [f'<text x="{lx:.1f}" y="{first + 12 * row:.1f}" text-anchor="{anchor}" fill="#374151">{escape(line)}</text>'
+                  for row, line in enumerate(lines)]
     for order, label in enumerate(labels):
         color = colors[order % len(colors)]
         run_points = " ".join(f"{x:.1f},{y:.1f}" for x, y in (point(i, axes[name].get(label, 0.0)) for i, name in enumerate(names)))
-        parts.append(f'<polygon points="{run_points}" fill="{color}" fill-opacity="0.12" stroke="{color}" stroke-width="1.5"/>')
-        parts.append(f'<rect x="{size + 10}" y="{20 + order * 18}" width="12" height="12" fill="{color}"/>')
-        parts.append(f'<text x="{size + 28}" y="{31 + order * 18}" fill="#374151">{label}</text>')
+        parts.append(f'<polygon points="{run_points}" fill="{color}" fill-opacity="0.06" stroke="{color}" stroke-width="1.5"/>')
+        parts.append(f'<rect x="470" y="{20 + order * 18}" width="12" height="12" fill="{color}"/>')
+        parts.append(f'<text x="488" y="{30 + order * 18}" fill="#374151">{escape(label)}</text>')
     parts.append("</svg>")
     return "\n".join(parts)
 

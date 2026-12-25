@@ -434,8 +434,8 @@ budget: {max_usd: 50}
 - **Output**: `output/<experiment>/write/rows.jsonl` and `manifest.json` (per stage the counts in and out,
   sources with revisions and licences, teacher, tokens, cost, rejected reasons). Modeling's `data.sources` points
   at the rows; later a `dataset` source can name a data experiment directly.
-- **Row sources move here**: `local_jsonl` and `huggingface` in `modeling/tuning/row_sources.py` become
-  `data/sources.py`; Modeling and Evaluation import them from here.
+- **Row sources** stay in `modeling/tuning/row_sources.py`, where Modeling and Evaluation read them; this channel
+  registers its own there (`decision_requests` in `data/request_source.py`).
 
 ### Reports and surfacing
 

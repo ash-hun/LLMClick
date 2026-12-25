@@ -16,8 +16,12 @@ read and check the rows, train, validate on rows training never saw. Only a mode
 | Kind of model | Recipe (`pipeline.recipe`) | Learns from | Base models (`model.architecture`) | Result |
 |---|---|---|---|---|
 | Chat and instruction LLM | [`llm_sft`](./llm/sft), [`llm_instruction`](./llm/instruction) | conversations; instruction, input, output records | `transformer` (Qwen3-0.6B, 1.7B), `hybrid` (Qwen3.5-0.8B, 2B) | a `save_pretrained` checkpoint |
-| Preference-tuned LLM | [`llm_dpo`](./llm/dpo) | a better and a worse answer to the same prompt | same | same |
-| Reward-tuned LLM | [`llm_grpo`](./llm/grpo) | prompts with a checkable answer | same | same |
+| Preference-tuned LLM | [`llm_dpo`](./llm/dpo), [`llm_orpo`](./llm/orpo), [`llm_simpo`](./llm/simpo), [`llm_kto`](./llm/kto) | a better and a worse answer to the same prompt; for KTO single labelled answers | same | same |
+| Reward-tuned LLM | [`llm_grpo`](./llm/grpo), [`llm_agent_rl`](./llm/agent-rl) | prompts with a checkable answer, answered at once or with tools | same | same |
+| Reward model | [`llm_reward`](./llm/reward) | a better and a worse answer to the same prompt | same | a sequence classifier with one score |
+| Distilled LLM | [`llm_on_policy_distillation`](./llm/on-policy-distillation), [`llm_multi_teacher_on_policy_distillation`](./llm/multi-teacher-on-policy-distillation) | prompts, and one or more larger teachers | same | a `save_pretrained` checkpoint |
+| LLM for a language or domain | [`llm_tokenizer`](./llm/tokenizer), then [`llm_pretrain`](./llm/pretrain) | plain text | same | a word list; a checkpoint |
+| Merged or quantized LLM | [`llm_merge`](./llm/merge), [`llm_quantize`](./llm/quantize) | checkpoints you already have; nothing is trained | same | one checkpoint, or a GGUF file |
 | Decision model | [`llm_decision_sft`](./decision/sft), [`llm_decision_cispo`](./decision/cispo) | a state and typed questions about it | same, plus a head: `readout` or `pointer` | the checkpoint with a calibrated head |
 | Embedding model | [`embedding_contrastive`](./embedding/contrastive) | query, positive and optional negative texts | `bi_encoder` (Qwen3-Embedding-0.6B) | the checkpoint, pooling included |
 | Voice (TTS) | [`tts_piper`](./speech/tts-piper) | recordings and their texts | a Piper (VITS) checkpoint, `medium` or `high` | `voice.onnx` and fixed replies as WAV |
@@ -28,12 +32,18 @@ read and check the rows, train, validate on rows training never saw. Only a mode
 
 - **Conversations** (`messages` with user and assistant turns): `llm_sft`.
 - **Instruction, input, output records**: `llm_instruction`.
-- **Pairs of a better and a worse answer**: `llm_dpo`.
-- **Prompts with a checkable answer** (a number, an exact string, a rule): `llm_grpo`.
+- **Pairs of a better and a worse answer**: `llm_dpo`; `llm_orpo` or `llm_simpo` to skip the reference model; `llm_reward`
+  to turn the pairs into a reward.
+- **Single answers marked good or bad** (ratings, thumbs up or down): `llm_kto`.
+- **Prompts with a checkable answer** (a number, an exact string, a rule): `llm_grpo`, or `llm_agent_rl` when the
+  model should call tools on the way.
+- **Prompts only, and a larger model that answers them well**: `llm_on_policy_distillation`.
+- **Plain text** of a language or a domain: `llm_pretrain`, after `llm_tokenizer` if its words split into many tokens.
+- **No rows, but several fine-tunes or a model that is too large**: `llm_merge`, `llm_quantize`.
 - **A state and a question with fixed options** (route, classify, rate): `llm_decision_sft`, then
   `llm_decision_cispo` if reasoning before the decision should help.
 - **Query and document pairs** for retrieval: `embedding_contrastive`.
-- **Recordings of a voice**: `tts_piper`. **Recordings of a name**: `wakeword`.
+- **Recordings of a voice**: `tts_piper`, or `tts_qwen` to clone it without training. **Recordings of a name**: `wakeword`.
 
 No rows yet? The [Data channel](../data/overview) makes them, in the format each recipe reads.
 

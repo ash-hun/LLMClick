@@ -27,6 +27,12 @@ def test_primary_metric_verdict_and_chart() -> None:
     assert svg.count("<polygon") == 4 + 2 and "knowledge" in svg and ">final<" in svg  # four rings, two runs
 
 
+def test_long_axis_names_grow_away_from_the_chart_and_are_escaped() -> None:
+    svg = polygon_chart({"top": {"a<b": 1.0}, "commonsense (HellaSwag, WinoGrande)": {"a<b": 1.0}, "left": {"a<b": 1.0}}, ["a<b"])
+    assert 'text-anchor="start" fill="#374151">(HellaSwag, WinoGrande)<' in svg
+    assert 'text-anchor="end" fill="#374151">left<' in svg and ">a&lt;b<" in svg
+
+
 def test_paired_differences_need_ids_and_shrink_with_agreement() -> None:
     def answers(correct: list[bool]) -> list[dict[str, object]]:
         return [{"id": str(i), "question": "task", "correct": c} for i, c in enumerate(correct)]

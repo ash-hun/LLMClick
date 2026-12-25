@@ -23,7 +23,19 @@ however many a record holds.
 
 Other shipped configs: `configs/llm/decision_pointer.yaml` (LoRA, pointer head, reasoning chains as context: stage 1
 of a reasoning decision model) and `configs/llm/route.yaml` (the inner-thought router, trained on rows from
-`configs/data/route.yaml`).
+`configs/data/route.yaml`). `configs/llm/gateway_routing.yaml` asks two questions about every request
+([experiment](../../experiments/hybrid-llm/gateway-router)).
+
+## Keep evaluation rows out of training
+
+`exclude` on a `local_jsonl` source leaves out every row whose `state` also appears in another file, so a set you want to
+compare models on can come from the same data:
+
+```yaml
+data:
+  sources:
+    - {name: local_jsonl, path: rows.jsonl, exclude: held_out.jsonl}
+```
 
 ## Use
 
@@ -34,6 +46,7 @@ uv run llmclick run configs/llm/decision_readout.yaml
 - **Head**: `readout` scores one-token option codes (A, B, ...); `pointer` compares the decide position with each
   option's end, so options need no codes and their meanings are read.
 - **Gate**: calibrated `accuracy`, `nll` and `ece` on the held-out questions; `method.calibration` of the training
-  records is kept aside to fit the temperature.
+  records is kept aside to fit the temperature. When a record asks several questions there is also an `accuracy/<question>`
+  for each, and a bound can name one: `validation.min: {accuracy/task: 0.85}`.
 - **Output**: `output/<name>-<hash>/validate/checkpoint` with `head.safetensors` and `head.json` next to the weights.
   Measure it with [`evaluation_decision`](../../evaluation/decision): accuracy, calibration and latency.

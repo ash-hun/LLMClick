@@ -11,6 +11,9 @@ when you can say for a prompt which answer is better (human ratings, a judge, a 
 The base model is the reference: its log-likelihood margins are computed once before training, and the policy is
 pushed to prefer `chosen` over `rejected` more than the reference does.
 
+Other recipes for preferences: [`llm_orpo`](./orpo) and [`llm_simpo`](./simpo) read the same pairs without a reference
+model, and [`llm_kto`](./kto) needs no pairs, only answers labelled good or bad.
+
 ## Rows
 
 ```json

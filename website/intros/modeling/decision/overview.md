@@ -8,7 +8,8 @@ description: Models that answer typed questions about a state with calibrated pr
 A decision model does not write text. Given a state (a request, a ticket, a document, an event) and a typed question
 (pick one of these options, yes or no, a level on a scale), it returns a probability per option. That makes it one
 forward pass, easy to threshold, and measurable with accuracy and calibration instead of judges. A router that
-decides whether an agent thinks before answering is one ([experiment](../../experiments/decoder-llm/jarvis-router)).
+decides whether an agent thinks before answering is one ([experiment](../../experiments/decoder-llm/jarvis-router)), and so is one that
+names the task and complexity of a request for a gateway ([experiment](../../experiments/hybrid-llm/gateway-router)).
 
 | Recipe | Stage | What it adds | Validation metrics |
 |---|---|---|---|

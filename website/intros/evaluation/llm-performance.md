@@ -5,6 +5,9 @@ description: Benchmark scores of small LLMs (up to 2B, the catalog's and their p
 
 # LLM Performance Survey
 
+[Model performance](./model-performance) has the charts of the models built with this repository; this page is the survey
+of base models behind them.
+
 Before fine-tuning, pick the base. This page collects the scores that model authors published for small LLMs, the
 catalog's (Qwen3-0.6B, Qwen3-1.7B, Qwen3.5-0.8B, Qwen3.5-2B) and their peers, adds the scores LLMClick measured itself,
 and draws them as polygon charts, so a model's strengths and gaps show at a glance.
