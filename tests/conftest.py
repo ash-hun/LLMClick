@@ -12,11 +12,13 @@ from tests.speech_fakes import FakeEmbedder, FakeListener, FakePiper, FakeRater,
 from modeling.llm.models.transformer_backbone import TransformerBackbone
 from modeling.llm.models.backbone_config import LLMBackboneConfig
 from tests.recipe_fakes import FakeHarness, FakeWandb
-from tests.recipe_inputs import raw
+from tests.recipe_inputs import TEXTS, raw
 from core import pipeline_runner
 
 CHATML = ("{% for m in messages %}<|im_start|>{{ m['role'] }}\n{{ m['content'] }}<|im_end|>\n{% endfor %}"
           "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}")
+TRANSCRIPTION = ("{% for m in messages %}{% for c in m['content'] if c['type'] == 'text' %}<|{{ c['transcript_mode'] }}|>"
+                 "<|{{ c['language'] or 'unklang' }}|>{% endfor %}{% endfor %}")
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 # the tiny model's vocabulary comes from these files only: a sample added for a new recipe must not reshuffle the
 # token ids, and with them the random weights every other test was tuned on
@@ -84,6 +86,37 @@ def bpe_model(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("bpe-model")
     model.save_pretrained(path)
     fast.save_pretrained(path)
+    return path
+
+
+@pytest.fixture(scope="session")
+def tiny_transcriber(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A Cohere Transcribe 2 of two small layers with random weights and a word-level tokenizer over the recorded
+    texts, saved like the Hub model."""
+    from tokenizers import Tokenizer, models, pre_tokenizers, trainers
+    from transformers import (CohereAsrFeatureExtractor, CohereAsrV2Config, CohereAsrV2ForConditionalGeneration, CohereAsrV2Processor,
+                              PreTrainedTokenizerFast)
+    import torch
+
+    special = ["<unk>", "\u2581", "<pad>", "<|endoftext|>", "<|verbatim|>", "<|clean|>", "<|unklang|>", "<|en|>", "<|ko|>"]
+    tokenizer = Tokenizer(models.WordLevel(unk_token="<unk>"))
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    tokenizer.train_from_iterator(TEXTS, trainers.WordLevelTrainer(special_tokens=special))
+    fast = PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="<unk>", pad_token="<pad>", eos_token="<|endoftext|>",
+                                   additional_special_tokens=special[4:])
+    start, pad, end = fast.convert_tokens_to_ids(["\u2581", "<pad>", "<|endoftext|>"])
+    tokens = {"pad_token_id": pad, "eos_token_id": end, "bos_token_id": start}
+    torch.manual_seed(0)
+    model = CohereAsrV2ForConditionalGeneration(CohereAsrV2Config(
+        encoder_config={"hidden_size": 32, "num_hidden_layers": 2, "num_attention_heads": 2, "intermediate_size": 64,
+                        "subsampling_conv_channels": 8},
+        decoder_config={"vocab_size": len(fast), "hidden_size": 32, "num_hidden_layers": 2, "num_attention_heads": 2,
+                        "num_key_value_heads": 1, "head_dim": 16, "intermediate_size": 64, **tokens},
+        alignment_head_config={"vocab_size": 8, "word_timestamp_layer": 0, "word_boundary_layer": 1, "hidden_size": 8},
+        vocab_size=len(fast), decoder_start_token_id=start, **tokens))
+    path = tmp_path_factory.mktemp("tiny-transcriber")
+    model.save_pretrained(path)
+    CohereAsrV2Processor(CohereAsrFeatureExtractor(), fast, fast, chat_template=TRANSCRIPTION).save_pretrained(path)
     return path
 
 

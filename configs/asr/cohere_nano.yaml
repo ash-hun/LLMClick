@@ -1,0 +1,30 @@
+# Cohere Transcribe 2 Nano (456M) fine-tuned on recordings and their texts. Runs on Apple silicon or one GPU.
+pipeline:
+  recipe: asr_cohere
+  name: cohere-transcribe-2-nano
+  seed: 20261225
+  output_dir: ./output
+
+model:
+  architecture: cohere_transcribe
+  name: CohereLabs/cohere-transcribe-2.0-nano
+  revision: d99838e261282b5198596c33d7a106ca66230ff0
+
+data:
+  sources:
+    - name: delimited                # a headerless file of `<audio>|<text>` lines
+      path: recordings/metadata.csv
+      audio_dir: recordings/wavs     # 16-bit PCM WAV, at most 30 s each; any sample rate
+    # - name: local_jsonl            # rows: {"audio": ..., "text": ..., "language"?: ...}, as data_speech writes them
+    #   path: output/<experiment>/select/rows.jsonl
+  validation: 0.1
+
+method:
+  language: ko                       # null: the model detects it; a row's own `language` wins
+  transcript_mode: verbatim          # verbatim: the texts keep fillers and repetitions; clean: they leave them out
+
+training: {epochs: 3, lr: 5.0e-6, batch_size: 8, max_length: 448, eval_every: 100, eval_rows: 100}
+
+validation:
+  batch_size: 8
+  max: {cer: 0.1}                    # wrong letters per letter; spacing and punctuation do not count
