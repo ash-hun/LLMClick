@@ -1,0 +1,27 @@
+# Export a trained readout decision model as one ordinary language model: the head goes into the output layer, so vLLM
+# and transformers read the calibrated answer as next-token probabilities. Nothing is trained.
+# The model is the checkpoint `configs/llm/decision_readout.yaml` writes; run that first.
+pipeline:
+  recipe: llm_decision_export
+  name: decision-export-qwen3.5-0.8b
+  seed: 20260920                    # the training run's seed, source and share: the same rows are held out again
+  output_dir: ./output
+
+model:
+  architecture: hybrid
+  name: Qwen/Qwen3.5-0.8B
+  revision: 2fc06364715b967f1860aea9cf38778875588b17
+  head: readout                     # the pointer head compares positions and cannot become an output layer
+  init: output/decision-readout-qwen3.5-0.8b-ae8dfd0f/validate/checkpoint
+
+data:
+  sources:
+    - name: local_jsonl
+      path: samples/llm_decision.jsonl
+      limit: 48
+  validation: 0.15
+
+training: {max_length: 768}         # only the length rule applies: nothing is trained
+
+validation:
+  min: {accuracy_delta: -0.02}      # the exported model's accuracy minus the trained model's; bfloat16 may move a close call

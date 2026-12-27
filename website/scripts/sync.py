@@ -51,6 +51,7 @@ PAGES: dict[str, tuple[str, list[tuple[str, str | None, bool]]]] = {
     "modeling/decision/overview": ("modeling/decision/overview", [("README.md", "Decision recipes", False)]),
     "modeling/decision/sft": ("modeling/decision/sft", []),
     "modeling/decision/cispo": ("modeling/decision/cispo", []),
+    "modeling/decision/export": ("modeling/decision/export", []),
     "modeling/embedding/contrastive": ("modeling/embedding/contrastive", []),
     "modeling/speech/overview": ("modeling/speech/overview", [("README.md", "A voice agent from these recipes", False)]),
     "modeling/speech/asr-cohere": ("modeling/speech/asr-cohere", [("README.md", "Speech recognition recipe (`asr_cohere`)", False)]),

@@ -19,7 +19,7 @@ module.exports = {
           group('Distillation', ['modeling/llm/on-policy-distillation', 'modeling/llm/multi-teacher-on-policy-distillation']),
           group('Merge and quantize', ['modeling/llm/merge', 'modeling/llm/quantize']),
         ]),
-        family('Decision recipes', 'modeling/decision/overview', ['modeling/decision/sft', 'modeling/decision/cispo']),
+        family('Decision recipes', 'modeling/decision/overview', ['modeling/decision/sft', 'modeling/decision/cispo', 'modeling/decision/export']),
         'modeling/embedding/contrastive',
         family('Speech recipes', 'modeling/speech/overview', ['modeling/speech/asr-cohere', 'modeling/speech/tts-piper', 'modeling/speech/tts-qwen', 'modeling/speech/wakeword']),
         'modeling/extending',

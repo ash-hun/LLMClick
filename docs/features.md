@@ -38,6 +38,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `job_api` | config 검증, 백그라운드 Job 실행과 조회, 평가 리포트 조회, 레시피 목록 | `POST /api/jobs` 외 [job_api](#job_api-http-job-api) 참조 | 구현됨 |
 | `llm_agent_rl` | 여러 턴 동안 환경의 도구를 호출하며 답하는 agentic RL(궤적 단위 GRPO) | `llmclick run configs/llm/agent_rl.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_decision_cispo` | decision 헤드 LLM 의 추론 강화(CISPO) | `llmclick run configs/llm/decision_cispo.yaml`, `POST /api/jobs` | 구현됨 |
+| `llm_decision_export` | 학습 없이 `readout` decision 모델의 헤드를 출력층에 합쳐 vLLM 과 Transformers 가 읽는 모델 하나로 내보내기와 원본 대비 정확도 검증 | `llmclick run configs/llm/decision_export.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_decision_sft` | decision 헤드 LLM 지도 학습 | `llmclick run configs/llm/decision_pointer.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_dpo` | LLM 선호 최적화(DPO) | `llmclick run configs/llm/dpo.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_grpo` | LLM 보상 기반 강화 학습(GRPO) | `llmclick run configs/llm/grpo.yaml`, `POST /api/jobs` | 구현됨 |
@@ -606,6 +607,41 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 단위 테스트는 llm_decision_sft 와 공유하는 `decision/decision_method.py` 대상.
 
 **제약과 미구현**: `model.head` 가 필수이고 `pointer`, `readout` 중 하나여야 한다(`modeling/llm/llm_config.py`). 학습 행이 2개 미만이면 학습과 보정 행으로 나눌 수 없어 거부하고, `training.max_length` 를 넘는 질문도 거부한다(`modeling/llm/methods/decision/decision_method.py`).
+
+---
+
+### llm_decision_export: decision 모델 내보내기
+
+**설명**: 학습한 `readout` decision 모델의 헤드를 temperature 로 나눠 출력층(`lm_head`)의 선택지 코드 토큰 행에 넣고, 별도 헤드 파일이 없는 체크포인트로 쓴다. 다음 토큰 확률을 선택지 코드 안에서 읽으면 보정된 답이라 vLLM 과 `AutoModelForCausalLM` 이 그대로 서빙한다. 학습은 하지 않는다. 내보내는 스테이지 이름이 `train` 이라 `validate/checkpoint` 링크와 `evaluation_decision` 이 학습된 모델처럼 읽는다.
+
+**진입점**: `llmclick run configs/llm/decision_export.yaml`, `POST /api/jobs`.
+
+**입력과 결과**
+
+| 입력 | 결과 |
+|---|---|
+| `model.init`(`llm_decision_sft` 나 `llm_decision_cispo` 의 체크포인트 디렉터리), `model.head: readout`, Jev 또는 jeff 행(held-out 몫이 측정) | `train` 체크포인트(bfloat16 safetensors, `head.*` 없음, `tie_word_embeddings: false`), `validation.json`(accuracy, nll, ece, questions, temperature, base_accuracy, base_nll, accuracy_delta, nll_delta) |
+
+**처리 흐름**: `ExportPipeline` 에서 `data`(`DataStage` 재사용), `train`(원본의 held-out 정확도 측정 후 출력층을 만들고 safetensors 를 파일 단위로 다시 씀, 임시 디렉터리에 쓰고 끝나면 이름 변경), `validate`(내보낸 모델의 정확도와 원본과의 차이) 순.
+
+**구현 파일**
+
+| 파일 | 층 | 역할 |
+|---|---|---|
+| `modeling/export/__init__.py` | package | 내보내기 패키지, import 시 레시피 등록 |
+| `modeling/export/export_pipeline.py` | pipeline | `ExportPipeline` 등록, catalogue 에 내보낼 수 있는 헤드 |
+| `modeling/export/export_config.py` | config | `ExportConfig`, `pointer` 헤드, adapter, 추론 옵션 거부 |
+| `modeling/export/head_merge.py` | merge | 출력층 계산, 체크포인트를 새 출력층과 config 로 다시 쓰기 |
+| `modeling/export/export_stages.py` | stage | `ExportStage`, `ExportMeasureStage` |
+
+**테스트**
+
+| 종류 | 파일 |
+|---|---|
+| 단위 | `tests/unit/test_llm_decision_export_head_merge.py` |
+| 통합 | `tests/integ/test_llm_decision_export.py` |
+
+**제약과 미구현**: `pointer` 헤드는 프롬프트의 위치끼리 비교하므로 출력층에 합칠 수 없어 거부한다. `model.init` 에 `head.json` 이 없으면 새 헤드로 시작하게 되므로 거부한다. 내보낸 모델은 코드 토큰 말고는 출력층이 0 이라 텍스트를 생성하지 못하고, 그래서 `method.eval_think`, `method.think_fraction` 을 거부한다. 원점수와 temperature 가 따로 남지 않으므로 추가 학습과 재보정에는 원본 체크포인트를 쓴다. vLLM 서버 실행과 Hugging Face 업로드는 하지 않는다. MPS 에서 `gateway_routing` 의 두 체크포인트(Qwen3.5-0.8B, Qwen3-0.6B)를 내보내자 질문 160개에서 `accuracy_delta` 가 둘 다 0, `nll_delta` 가 -0.0010, -0.0002 였다. vllm-metal 0.35.0 이 이 두 가중치를 서빙한다. NVIDIA GPU 의 vLLM 은 확인하지 않았다.
 
 ---
 
@@ -1290,12 +1326,12 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `modeling/llm/models/backbone_config.py` | LLM `model:` 섹션 | `llm_*`, `evaluation_*` |
 | `modeling/llm/models/hybrid_backbone.py` | 하이브리드 디코더(Qwen3.5-0.8B, 2B) | `llm_*` |
 | `modeling/llm/models/transformer_backbone.py` | 일반 디코더 트랜스포머(Qwen3-0.6B, 1.7B) | `llm_*` |
-| `modeling/llm/methods/decision/__init__.py` | decision 방법 패키지 | `llm_decision_sft`, `llm_decision_cispo` |
-| `modeling/llm/methods/decision/decision_method.py` | Jev 행 형식, 헤드 손실, 보정 지표(ECE), 온도 맞춤 | `llm_decision_sft`, `llm_decision_cispo`, `evaluation_decision` |
-| `modeling/llm/models/heads/__init__.py` | `HEADS` 레지스트리 | `llm_decision_sft`, `llm_decision_cispo` |
-| `modeling/llm/models/heads/decision_head.py` | 선택지마다 점수를 내는 decision 헤드 기반 | `llm_decision_sft`, `llm_decision_cispo` |
+| `modeling/llm/methods/decision/__init__.py` | decision 방법 패키지 | `llm_decision_sft`, `llm_decision_cispo`, `llm_decision_export` |
+| `modeling/llm/methods/decision/decision_method.py` | Jev 행 형식, 헤드 손실, 보정 지표(ECE), 온도 맞춤 | `llm_decision_sft`, `llm_decision_cispo`, `llm_decision_export`, `evaluation_decision` |
+| `modeling/llm/models/heads/__init__.py` | `HEADS` 레지스트리 | `llm_decision_sft`, `llm_decision_cispo`, `llm_decision_export` |
+| `modeling/llm/models/heads/decision_head.py` | 선택지마다 점수를 내는 decision 헤드 기반 | `llm_decision_sft`, `llm_decision_cispo`, `llm_decision_export` |
 | `modeling/llm/models/heads/pointer_head.py` | pointer 헤드(Jeeves) | `llm_decision_sft`, `llm_decision_cispo` |
-| `modeling/llm/models/heads/readout_head.py` | readout 헤드(Jev, jeff) | `llm_decision_sft`, `llm_decision_cispo` |
+| `modeling/llm/models/heads/readout_head.py` | readout 헤드(Jev, jeff) | `llm_decision_sft`, `llm_decision_cispo`, `llm_decision_export` |
 | `modeling/tts/__init__.py` | TTS 패밀리 패키지 | `tts_piper`, `tts_qwen` |
 | `modeling/tts/tts_pipeline.py` | `PiperPipeline`, `QwenPipeline` 등록 | `tts_piper`, `tts_qwen` |
 | `modeling/tts/tts_config.py` | `PiperConfig`, `QwenConfig`, ASR, Hub 파일 설정 | `tts_piper`, `tts_qwen`, `data_speech` |

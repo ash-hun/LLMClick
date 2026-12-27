@@ -178,7 +178,7 @@ $ curl -s -X POST http://localhost:8000/api/config/validate -H 'content-type: ap
   -d '{"pipeline":{"recipe":"llm_sft","name":"x"},"model":{"architecture":"nope","name":"Qwen/Qwen3.5-0.8B","revision":"2fc06364715b967f1860aea9cf38778875588b17"},"data":{"sources":[{"name":"local_jsonl","path":"samples/llm_sft.jsonl"}]}}'
 {"detail":"1 validation error for SFTConfig\n  Value error, Unknown architecture 'nope'; registered: ['hybrid', 'transformer'] [type=value_error, input_value={'recipe': 'llm_sft', 'na...mples/llm_sft.jsonl'}]}}, input_type=dict] ..."}
 $ curl -s -X POST http://localhost:8000/api/config/validate -H 'content-type: application/json' -d '{"pipeline":{"name":"x"}}'
-{"detail":"pipeline.recipe is None; registered: ['asr_cohere', 'data_speech', 'data_synthetic', 'embedding_contrastive', 'evaluation_benchmark', 'evaluation_compare', 'evaluation_custom', 'evaluation_decision', 'evaluation_embedding', 'evaluation_wakeword', 'llm_agent_rl', 'llm_decision_cispo', 'llm_decision_sft', 'llm_dpo', 'llm_grpo', 'llm_instruction', 'llm_kto', 'llm_merge', 'llm_multi_teacher_on_policy_distillation', 'llm_on_policy_distillation', 'llm_orpo', 'llm_pretrain', 'llm_quantize', 'llm_reward', 'llm_sft', 'llm_simpo', 'llm_tokenizer', 'tts_piper', 'tts_qwen', 'wakeword']"}
+{"detail":"pipeline.recipe is None; registered: ['asr_cohere', 'data_speech', 'data_synthetic', 'embedding_contrastive', 'evaluation_benchmark', 'evaluation_compare', 'evaluation_custom', 'evaluation_decision', 'evaluation_embedding', 'evaluation_wakeword', 'llm_agent_rl', 'llm_decision_cispo', 'llm_decision_export', 'llm_decision_sft', 'llm_dpo', 'llm_grpo', 'llm_instruction', 'llm_kto', 'llm_merge', 'llm_multi_teacher_on_policy_distillation', 'llm_on_policy_distillation', 'llm_orpo', 'llm_pretrain', 'llm_quantize', 'llm_reward', 'llm_sft', 'llm_simpo', 'llm_tokenizer', 'tts_piper', 'tts_qwen', 'wakeword']"}
 ```
 
 #### 특이사항
@@ -574,7 +574,7 @@ GET /api/system/recipes
 레시피 키(`pipeline.recipe` 값)마다 객체 하나. 모든 레시피에 `stages` 가 있고, 나머지 필드는 레시피가 정한다.
 
 LLM, Embedding, 음성 인식 계열 레시피(`asr_cohere`, `llm_pretrain`, `llm_sft`, `llm_agent_rl`, `llm_instruction`, `llm_dpo`, `llm_kto`, `llm_orpo`, `llm_simpo`, `llm_grpo`, `llm_on_policy_distillation`, `llm_multi_teacher_on_policy_distillation`, `llm_reward`, `llm_decision_sft`,
-`llm_decision_cispo`, `llm_quantize`, `llm_merge`, `embedding_contrastive`)의 필드:
+`llm_decision_cispo`, `llm_decision_export`, `llm_quantize`, `llm_merge`, `embedding_contrastive`)의 필드:
 
 | 필드 | 타입 | 널 허용 | 설명 |
 |---|---|---|---|
@@ -583,7 +583,7 @@ LLM, Embedding, 음성 인식 계열 레시피(`asr_cohere`, `llm_pretrain`, `ll
 | `source` | string[] | 아니오 | `data.sources[*].name` 에 쓸 수 있는 키 |
 | `method_keys` | string[] | 아니오 | `method` 섹션에 쓸 수 있는 키 |
 | `reward` | string[] | 아니오 | `llm_grpo` 에만 있음. `method.reward.name` 에 쓸 수 있는 키 |
-| `head` | string[] | 아니오 | `llm_decision_sft`, `llm_decision_cispo` 에만 있음. `model.head` 에 쓸 수 있는 키 |
+| `head` | string[] | 아니오 | `llm_decision_sft`, `llm_decision_cispo`, `llm_decision_export` 에만 있음. `model.head` 에 쓸 수 있는 키(`llm_decision_export` 는 `readout` 만) |
 | `quantization` | string[] | 아니오 | `llm_quantize` 에만 있음. `quantization.name` 에 쓸 수 있는 키(`awq`, `bnb_int8`, `bnb_nf4`, `fp8`, `gguf`, `gptq`, `w8a8`) |
 
 Evaluation 채널 레시피의 필드: `evaluation_custom` 은 `stages`(`["rows","score","report"]`), `source`, `checkpoint`
@@ -744,6 +744,7 @@ warmup_ratio, max_grad_norm, max_length, overflow, max_steps, resume_every, adap
 `validation.min/max` 에 쓸 수 있는 지표도 레시피마다 다르다: `llm_sft` 와 `llm_instruction` 은 `loss`,
 `perplexity`, `llm_dpo` 는 `accuracy`, `margin`, `llm_grpo` 는 `reward`, `llm_decision_sft` 는 `accuracy`, `nll`, `ece`
 (레코드가 질문 여럿을 물으면 질문 키마다 `accuracy/<키>` 도), `llm_decision_cispo` 는 여기에 `think_accuracy`,
+`llm_decision_export` 는 `llm_decision_sft` 의 지표에 `base_accuracy`, `base_nll`, `accuracy_delta`, `nll_delta`,
 `embedding_contrastive` 는 `accuracy`, `mrr`, `asr_cohere` 는 `wer`, `cer`.
 `model.head` 는 결정 레시피에서 필수이고 다른 레시피에서 쓰면 422. `model.init` 은 이전 실험의 체크포인트 폴더이며,
 폴더가 없어도 config 검증은 통과하고 train 스테이지에서 실패한다.

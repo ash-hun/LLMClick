@@ -25,6 +25,7 @@ what is already built, shows progress, and never hands on a trained model that h
 | LLM | `llm_merge` | nothing: fine-tunes of one base merged into one model (linear, slerp, task arithmetic, TIES, DARE), its held-out loss against the base | same |
 | LLM | `llm_decision_sft` | decision questions: a head scores the options (Jev, jeff, Jeeves stage 1) | same, plus `model.head`: `readout` or `pointer` |
 | LLM | `llm_decision_cispo` | the same questions with reasoning before the decision, by reinforcement (Jeeves stage 2) | same |
+| LLM | `llm_decision_export` | nothing: a trained `readout` decision model written as one language model, head in the output layer, that vLLM and transformers serve; its answers against the original's | same, `readout` only |
 | Embedding | `embedding_contrastive` | query/positive/negative triples (InfoNCE) | `bi_encoder` (Qwen3-Embedding-0.6B) |
 | Speech recognition | `asr_cohere` | recordings and their texts: Cohere Transcribe 2 fine-tuned, 14 languages | `cohere_transcribe` (Cohere Transcribe 2 and 2 Nano) |
 | TTS | `tts_piper` | recordings and their texts: a Piper (VITS) voice fine-tuned from a Piper checkpoint, exported to ONNX | `model.quality`: `medium`, `high` (Piper's sizes) |
@@ -213,6 +214,7 @@ the same job, and `docs/api_spec.md` describes every endpoint.
 | `llm/decision_readout.yaml` | one-pass decision model: full fine-tuning, readout head (Jev, jeff) |
 | `llm/decision_pointer.yaml` | reasoning decision model, stage 1: LoRA, pointer head, reasoning chains as context (Jeeves SFT) |
 | `llm/decision_cispo.yaml` | reasoning decision model, stage 2: CISPO from the stage-1 checkpoint |
+| `llm/decision_export.yaml` | the `decision_readout.yaml` checkpoint as one language model for vLLM (run that first) |
 | `llm/gateway_routing.yaml` | the gateway routing model: task label (eleven) and complexity (three) of a Korean work request in one pass, readout head on Qwen3.5-0.8B, from the two `data/gateway_routing_*.yaml` experiments |
 | `llm/gateway_routing_small.yaml` | the same model on Qwen3-0.6B, the smaller candidate |
 | `embedding/contrastive.yaml` | contrastive learning of Qwen3-Embedding-0.6B |
@@ -459,6 +461,7 @@ pipeline:
 | `llm_multi_teacher_on_policy_distillation` | `prompt`, `domain` (+ the reward's keys) | `teacher_logp`, `reverse_kl`, both also per domain (`reverse_kl/<domain>`), `reward` (mean reward of the greedy answers, with `method.reward`) |
 | `llm_decision_sft` | `state`, `questions` (Jev records) or `state`, `question`, `label` (one question per row) | `accuracy`, `nll`, `ece`, and `accuracy/<question key>` when the records ask several questions |
 | `llm_decision_cispo` | same | `accuracy`, `nll`, `ece`, `think_accuracy` (after reasoning) |
+| `llm_decision_export` | same | `accuracy`, `nll`, `ece`, `base_accuracy`, `base_nll`, `accuracy_delta`, `nll_delta` (exported minus trained) |
 | `embedding_contrastive` | `query`, `positive`, `negative`? | `accuracy` (positive ranked first), `mrr` |
 | `asr_cohere` | `audio` (a WAV file of at most 30 s), `text`, `language`? | `wer`, `cer` (edits per letter or digit; spacing and punctuation do not count) |
 | `tts_piper` | `audio` (a WAV file), `text` | `wer` (Whisper on the voice), `reference_wer` (Whisper on the recordings), `duration_ratio`, `phrase_wer` (the worst-heard fixed reply), `utmos` and `dnsmos_sig`, `dnsmos_bak`, `dnsmos_ovrl` (how clean the voice sounds), `speaker_similarity` (whose voice it is); `reference_` and `phrase_` for the recordings and the replies |
@@ -524,6 +527,10 @@ and `accuracy/<question key>` for each question when the records ask several, so
 (`configs/llm/gateway_routing.yaml` asks for the task label and the complexity of a request and bounds the first).
 The training unit is the question: `training.batch_size` counts questions, however many a record holds, and CISPO
 forwards `batch_size` x `group_size` sequences per step.
+
+vLLM and `AutoModelForCausalLM` do not read the separate head. `llm_decision_export` writes a copy of a `readout`
+checkpoint (`model.init`) whose output layer holds the head's rows, divided by the temperature, at the option codes'
+tokens: the next-token probabilities over the codes are the calibrated answer. A `pointer` head cannot be exported.
 
 ```yaml
 model:

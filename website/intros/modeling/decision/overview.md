@@ -15,8 +15,9 @@ names the task and complexity of a request for a gateway ([experiment](../../exp
 |---|---|---|---|
 | [`llm_decision_sft`](./sft) | 1 | a head that reads the options, trained with cross-entropy; optionally reasoning chains as context | `accuracy`, `nll`, `ece` |
 | [`llm_decision_cispo`](./cispo) | 2, from a stage-1 checkpoint | reasoning before the decision, reinforced when it leads the head to the right option | the same, plus `think_accuracy` |
+| [`llm_decision_export`](./export) | after either, `readout` only | the head moved into the output layer, so vLLM serves the model; nothing is trained | the same, plus `accuracy_delta`, `nll_delta` |
 
-Both build on the LLM base models (`transformer`, `hybrid`), fit a temperature at the end so the probabilities are
+The first two build on the LLM base models (`transformer`, `hybrid`), fit a temperature at the end so the probabilities are
 calibrated, and write it next to the head (`head.json`). The row format follows the Jev request format: a state
 with one or more questions.
 
