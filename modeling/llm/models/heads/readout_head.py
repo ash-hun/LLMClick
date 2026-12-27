@@ -15,9 +15,10 @@ LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
 def single_token_codes(backbone: "LLMBackbone") -> list[str]:
-    """A, B, ... then AA, AB, ...: the first MAX_OPTIONS candidates the tokenizer keeps as one token."""
+    """A, B, ... then AA, AB, ...: the first MAX_OPTIONS candidates the tokenizer keeps as one token of their own."""
     candidates = [*LETTERS, *(a + b for a in LETTERS for b in LETTERS)]
-    return [code for code in candidates if len(backbone.token_ids(code)) == 1][:MAX_OPTIONS]
+    unknown = [backbone.tokenizer.unk_token_id]  # a word-level tokenizer gives every word it lacks this one token
+    return [code for code in candidates if len(ids := backbone.token_ids(code)) == 1 and ids != unknown][:MAX_OPTIONS]
 
 
 @HEADS.register("readout")

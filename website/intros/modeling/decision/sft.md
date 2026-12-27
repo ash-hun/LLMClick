@@ -50,3 +50,4 @@ uv run llmclick run configs/llm/decision_readout.yaml
   for each, and a bound can name one: `validation.min: {accuracy/task: 0.85}`.
 - **Output**: `output/<name>-<hash>/validate/checkpoint` with `head.safetensors` and `head.json` next to the weights.
   Measure it with [`evaluation_decision`](../../evaluation/decision): accuracy, calibration and latency.
+- **Serving**: vLLM does not read the separate head. [`llm_decision_export`](./export) writes a copy it does (`readout` only).

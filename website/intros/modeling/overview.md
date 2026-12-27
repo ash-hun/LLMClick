@@ -22,7 +22,7 @@ read and check the rows, train, validate on rows training never saw. Only a mode
 | Distilled LLM | [`llm_on_policy_distillation`](./llm/on-policy-distillation), [`llm_multi_teacher_on_policy_distillation`](./llm/multi-teacher-on-policy-distillation) | prompts, and one or more larger teachers | same | a `save_pretrained` checkpoint |
 | LLM for a language or domain | [`llm_tokenizer`](./llm/tokenizer), then [`llm_pretrain`](./llm/pretrain) | plain text | same | a word list; a checkpoint |
 | Merged or quantized LLM | [`llm_merge`](./llm/merge), [`llm_quantize`](./llm/quantize) | checkpoints you already have; nothing is trained | same | one checkpoint, or a GGUF file |
-| Decision model | [`llm_decision_sft`](./decision/sft), [`llm_decision_cispo`](./decision/cispo) | a state and typed questions about it | same, plus a head: `readout` or `pointer` | the checkpoint with a calibrated head |
+| Decision model | [`llm_decision_sft`](./decision/sft), [`llm_decision_cispo`](./decision/cispo), then [`llm_decision_export`](./decision/export) to serve it with vLLM | a state and typed questions about it | same, plus a head: `readout` or `pointer` | the checkpoint with a calibrated head |
 | Embedding model | [`embedding_contrastive`](./embedding/contrastive) | query, positive and optional negative texts | `bi_encoder` (Qwen3-Embedding-0.6B) | the checkpoint, pooling included |
 | Speech recognizer | [`asr_cohere`](./speech/asr-cohere) | recordings and their texts | `cohere_transcribe` (Cohere Transcribe 2, 2 Nano) | a `save_pretrained` checkpoint |
 | Voice (TTS) | [`tts_piper`](./speech/tts-piper) | recordings and their texts | a Piper (VITS) checkpoint, `medium` or `high` | `voice.onnx` and fixed replies as WAV |
