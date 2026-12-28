@@ -5,6 +5,7 @@
 pipeline:
   recipe: llm_quantize
   name: gguf-qwen3-0.6b
+  task_type: Model Tuning
   seed: 20260920
   output_dir: ./output
 

@@ -20,6 +20,11 @@ What to know before relying on it:
   finished job reruns it (from cache when nothing changed) and resubmitting a running one returns that job.
 - **Cancel is cooperative.** `DELETE /api/jobs/{id}` asks the job to stop; it stops at its next progress report,
   keeps what it built, and continues from there when submitted again.
+- **Every run can be watched.** `/monitor` shows all runs under the server's `./output`, whether the CLI or a job
+  started them: stages, progress, time left, metric curves, GPU, log, and how experiments feed each other. On a remote
+  server, `ssh -L 8000:localhost:8000 <server>` and open `http://localhost:8000/monitor`. The page is read-only. Experiments are
+  filed under the `category` their config gives, each with its `task_type`; a job whose config has no `task_type` is refused.
+  It also compares runs of one recipe with a baseline: final scores, differing settings, overlaid curves.
 - **Every evaluation report is listable.** `GET /api/evaluations` returns the reports under an output directory with
   their headline numbers.
 

@@ -2,6 +2,7 @@
 pipeline:
   recipe: evaluation_embedding
   name: contrastive-on-mteb
+  task_type: Evaluation
   output_dir: ./output
 
 model:

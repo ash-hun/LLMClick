@@ -4,6 +4,7 @@
 pipeline:
   recipe: llm_tokenizer
   name: tokenizer-ko-qwen3
+  task_type: Model Tuning
   seed: 20260920
   output_dir: ./output
 

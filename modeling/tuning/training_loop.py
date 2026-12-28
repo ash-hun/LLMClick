@@ -13,13 +13,13 @@ from modeling.tuning.data_parallel import World, reduce_gradients, reduce_mean
 from modeling.tuning.training_method import Row, TrainingMethod
 from modeling.tuning.tuning_config import TrainingConfig
 from modeling.tuning.tuning_backbone import Backbone
+from core.config.experiment_store import TRAINING_LOG
 from core.logger import get_logger
 from core import device_selector
 from core.file_store import atomic_path, write_json
 from core.progress_reporter import Progress
 
 logger = get_logger(__name__)
-LOG = "training.jsonl"
 RESUME = "resume.pt"
 SUMMARY = "summary.json"
 CHECKPOINT = "checkpoint"
@@ -60,7 +60,7 @@ def evaluating(backbone: Backbone, evaluation: Evaluation) -> dict[str, float]:
 
 
 def history(run: Path) -> list[dict[str, Any]]:
-    path = run / LOG
+    path = run / TRAINING_LOG
     return [json.loads(line) for line in path.read_text().split("\n") if line] if path.exists() else []
 
 
@@ -96,7 +96,7 @@ def fit(backbone: Backbone, method: TrainingMethod[Any], rows: list[Row], traini
         events = [event for event in history(workdir) if event["step"] <= start]
         logger.info("training_resumed", step=start, steps=len(steps))
     if primary:
-        (workdir / LOG).write_text("".join(json.dumps(event) + "\n" for event in events))
+        (workdir / TRAINING_LOG).write_text("".join(json.dumps(event) + "\n" for event in events))
     autocast = torch.autocast("cuda", dtype=torch.bfloat16, enabled=backbone.device.startswith("cuda"))
     backbone.model.train()
     every = training.resume_every or 0  # 0: no snapshots
@@ -121,7 +121,7 @@ def fit(backbone: Backbone, method: TrainingMethod[Any], rows: list[Row], traini
         if world.size > 1:
             reduce_gradients(backbone.trainable(), world)
             total = reduce_mean(total, backbone.device)
-        torch.nn.utils.clip_grad_norm_(backbone.trainable(), training.max_grad_norm)
+        grad_norm = torch.nn.utils.clip_grad_norm_(backbone.trainable(), training.max_grad_norm)
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
         if not math.isfinite(total):
@@ -129,14 +129,14 @@ def fit(backbone: Backbone, method: TrainingMethod[Any], rows: list[Row], traini
         done = index + 1
         if not primary:
             continue
-        event = {"step": done, "loss": total, "lr": rate, **method.metrics}
+        event = {"step": done, "loss": total, "lr": rate, "grad_norm": float(grad_norm), **method.metrics}
         if evaluation is not None and training.eval_every and done % training.eval_every == 0:
             event.update({f"eval/{key}": value for key, value in evaluating(backbone, evaluation).items()})
-        with (workdir / LOG).open("a") as stream:
+        with (workdir / TRAINING_LOG).open("a") as stream:
             stream.write(json.dumps(event) + "\n")
         if on_step is not None:
             on_step(done, tracked(event))
-        progress.update(done, len(steps), ", ".join(f"{k} {v:.4f}" for k, v in event.items() if k not in {"step", "lr"}))
+        progress.update(done, len(steps), ", ".join(f"{k} {v:.4f}" for k, v in event.items() if k not in {"step", "lr", "grad_norm"}))
         if every and done >= next_snapshot and done % method.repeats == 0 and done < len(steps):
             with atomic_path(resume) as temporary:
                 torch.save({"step": done, "model": backbone.snapshot(), "optimizer": optimizer.state_dict()}, temporary)

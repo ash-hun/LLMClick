@@ -32,7 +32,7 @@ def temporary_job_table(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 
 def config(model: Path, out: Path) -> dict[str, Any]:
     return {
-        "pipeline": {"recipe": "llm_sft", "name": "api-test", "seed": 7, "output_dir": str(out), "device": "cpu"},
+        "pipeline": {"recipe": "llm_sft", "name": "api-test", "task_type": "Model Tuning", "seed": 7, "output_dir": str(out), "device": "cpu"},
         "model": {"architecture": "transformer", "name": str(model)},
         "data": {"sources": [{"name": "local_jsonl", "path": "samples/llm_sft.jsonl"}], "validation": 0.2},
         "training": {"lr": 1e-3, "batch_size": 4, "max_length": 64, "max_steps": 2},
@@ -56,6 +56,16 @@ def test_validate_and_load(tiny_model: Path, tmp_path: Path) -> None:
     loaded = client.post("/api/config/load", params={"config_path": "configs/llm/sft.yaml"})
     assert loaded.status_code == 200 and loaded.json()["recipe"] == "llm_sft"
     assert client.post("/api/config/load", params={"config_path": "configs/none.yaml"}).status_code == 404
+
+
+def test_a_config_without_a_task_type_is_refused(tiny_model: Path, tmp_path: Path) -> None:
+    body = config(tiny_model, tmp_path)
+    unlabelled = {**body, "pipeline": {key: value for key, value in body["pipeline"].items() if key != "task_type"}}
+    wrong = {**body, "pipeline": {**body["pipeline"], "task_type": "Evaluation"}}
+    for refused in (client.post("/api/jobs", json={"config": unlabelled}), client.post("/api/config/validate", json=unlabelled),
+                    client.post("/api/jobs", json={"config": wrong})):
+        assert refused.status_code == 422 and "task_type" in refused.json()["detail"]
+    assert client.get("/api/jobs").json() == [] and list(tmp_path.glob("api-test-*")) == []
 
 
 def test_job_runs_the_pipeline_and_resubmit_is_same_job(tiny_model: Path, tmp_path: Path) -> None:

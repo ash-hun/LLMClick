@@ -9,28 +9,51 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import yaml
+from pydantic import ValidationError
 
 from core.file_store import read_json, sha256_json, write_json
 from core.logger import file_handler
-from core.config.config_schema import BaseConfig
+from core.config.config_schema import BaseConfig, Labels
 
 HASH_LENGTH = 8
 STAGE_HASH_LENGTH = 12
 STORE = "_stages"
 DONE = "stage.json"
+PROGRESS = "progress.json"         # in the experiment directory: how far its latest run is
+PROGRESS_LOCK = "progress.json.lock"   # held for as long as the run that writes it
+TRAINING_LOG = "training.jsonl"    # in a training stage's directory: one line per step
 
 
 def config_hash(config: BaseConfig) -> str:
     return sha256_json(config.identity())[:HASH_LENGTH]
 
 
-class Experiment:
-    def __init__(self, config: BaseConfig) -> None:
-        self.config = config
+def read_config(path: Path) -> dict[str, Any]:
+    """An experiment's `config.yaml`; empty when there is none, or it is being written."""
+    try:
+        config = yaml.safe_load(path.read_text())
+    except (FileNotFoundError, yaml.YAMLError):
+        return {}
+    return config if isinstance(config, dict) else {}
+
+
+def labels_in(config: dict[str, Any]) -> Labels:
+    """Those the config states (`model_fields_set`), the defaults for the rest or when somebody edited them into nonsense."""
+    try:
+        return Labels.model_validate({name: config[name] for name in Labels.model_fields if name in config})
+    except ValidationError:
+        return Labels()
+
+
+class Experiment[ConfigT: BaseConfig]:
+    def __init__(self, config: ConfigT) -> None:
         self.key = f"{config.name}-{config_hash(config)}"
         self.root = Path(config.output_dir) / self.key
         self.store = Path(config.output_dir) / STORE
         self.manifest_path = self.root / "manifest.json"
+        # labels said once are kept: a rerun that leaves them out does not move the experiment to another category
+        said = labels_in(read_config(self.root / "config.yaml")).model_dump(exclude_unset=True, exclude=config.model_fields_set)
+        self.config = config.model_copy(update=said)
 
     def ensure(self) -> Path:
         self.root.mkdir(parents=True, exist_ok=True)

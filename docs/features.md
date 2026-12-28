@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| Last Updated | 2026-12-25 |
+| Last Updated | 2026-12-28 |
 
 > `Last Updated` 는 문서 내용이 실제로 바뀐 날만 적는다. 시각은 적지 않는다.
 
@@ -12,7 +12,7 @@
 
 YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. config 의 `pipeline.recipe` 가 레시피를 고르고, 레시피는 스테이지를 순서대로 실행하며 입력이 같은 스테이지는 다시 만들지 않는다(`core/pipeline_runner.py`). 레시피는 세 채널로 나뉜다: 학습 데이터를 만드는 `data`, 모델을 학습하고 검증하는 `modeling`, 학습된 모델을 채점하는 `evaluation`. 같은 실행을 CLI(`llmclick run`)와 HTTP Job API(`POST /api/jobs`) 두 입구로 쓴다.
 
-범위 밖: 학습된 모델을 서빙하는 추론 엔드포인트는 없다. 화면(프론트엔드)도 이 저장소의 코드에 없다.
+범위 밖: 학습된 모델을 서빙하는 추론 엔드포인트는 없다. 화면은 실행 진행도를 보는 `/monitor` 하나이고, 화면에서 실행을 시작하거나 멈추지 않는다.
 
 엔드포인트의 요청, 응답, 재호출 동작은 [api_spec.md](api_spec.md) 에 있다.
 
@@ -54,6 +54,7 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `llm_tokenizer` | 코퍼스에서 토크나이저에 추가할 단어를 골라 토큰 절감을 측정(학습 없음), 학습 레시피의 `model.tokenizer` 가 적용 | `llmclick run configs/llm/tokenizer_ko.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_sft` | 대화 데이터로 LLM 지도 미세조정 | `llmclick run configs/llm/sft.yaml`, `POST /api/jobs` | 구현됨 |
 | `llm_simpo` | 기준 모델 없는 선호 최적화(SimPO): 토큰 평균 로그 확률 마진 | `llmclick run configs/llm/simpo.yaml`, `POST /api/jobs` | 구현됨 |
+| `run_monitor` | CLI 와 Job API 로 시작한 실행의 진행률, 남은 시간, 지표, GPU, 로그와 파이프라인 그래프(실험 안의 단계, 실험 사이의 연결)를 브라우저에서 실시간으로 보기(보기 전용) | `/monitor` 화면(`llmclick serve`) | 구현됨 |
 | `tts_piper` | Piper(VITS) 음성 미세조정과 청취 검증 | `llmclick run configs/tts/piper_jarvis.yaml`, `POST /api/jobs` | 구현됨 |
 | `tts_qwen` | Qwen3-TTS 로 녹음 하나에서 음성 복제와 청취 검증 | `llmclick run configs/tts/qwen_jarvis.yaml`, `POST /api/jobs` | 구현됨 |
 | `wakeword` | openWakeWord 검출기 학습과 스트리밍 테스트 | `llmclick run configs/wakeword/jarvis.yaml`, `POST /api/jobs` | 구현됨 |
@@ -1155,6 +1156,164 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 
 ---
 
+### run_monitor: 실행 진행도 화면
+
+**설명**: 원격 서버에서 돌고 있는 llmclick 실행이 지금 어디까지 왔는지 브라우저로 본다. `llmclick run` 과 `POST /api/jobs` 중 무엇으로 시작했든 같은 화면에 나온다. 터미널의 진행 막대는 실행한 터미널에서만 보이고 Job API 의 진행률은 서버가 살아 있는 동안만 있으므로, 둘과 별개로 파일에 남긴다.
+
+이 기능은 네 부분이다.
+
+- **진행 기록**: 모든 실행이 자기 진행 상태를 실험 디렉터리에 파일로 남긴다. 화면이 없거나 서버가 꺼져 있어도 남긴다.
+- **실험별 모니터링**: 서버가 그 파일을 읽어 고른 실험의 진행률, 지표, 로그를 `/monitor` 화면에 보여준다. 실행에 영향을 주지 않는다. 끝난 실험은 Category 로 묶고 Experiment ID 와 Task Type 을 보여준다.
+- **분류 정보**: 실행할 때 `name`(Experiment ID 의 앞부분)과 `task_type` 을 반드시 받고, `organization`(기본 `Personal`)과 `category`(기본 없음)를 함께 받는다. 없으면 CLI 는 터미널에서 묻고, 물을 수 없거나 HTTP 요청이면 시작하지 않는다.
+- **파이프라인 가시화**: 한 실험 안의 단계와, 데이터 생성에서 학습, 평가로 이어지는 실험 사이의 연결을 그래프로 보여준다.
+- **실험 비교**: 레시피가 같은 실험을 기준 하나와 나란히 놓고 최종 지표의 차이, 값이 다른 설정, 겹친 학습 곡선을 보여준다.
+
+**진입점**: 서버에서 `llmclick serve`, 로컬에서 `ssh -L 8000:localhost:8000 <서버>`, 브라우저에서 `http://localhost:8000/monitor`. 화면 정의는 [view_spec.md](view_spec.md).
+
+**입력과 결과**
+
+| 보고 싶은 것 | 읽는 곳 | 결과 |
+|---|---|---|
+| 단계별 상태와 현재 단계의 완료 수, 전체 수, 메모 | 진행 기록 | 단계 목록과 진행 막대. 전체 수를 모르는 구간(모델 로딩 등)은 막대 대신 메모와 경과 시간 |
+| 단계 그래프: 무엇이 무엇을 읽는지 | 진행 기록에 함께 남기는 단계 의존 관계(`Stage.dependencies()`) | 단계 노드와 연결선. 이름의 `:` 앞부분이 같은 단계(`score:gsm8k`, `score:mmlu`)는 한 노드로 묶어 `3/9` 로 표시. 비교 평가는 단계가 50개를 넘는다 |
+| 실험 그래프: 어느 데이터로 무엇을 학습하고 평가했는지 | 이미 있는 실험별 `config.yaml` 의 `output/<실험>/...` 경로 | 고른 실험의 앞(입력)과 뒤(이 실험을 읽은 실험)에 있는 실험. 실험이 아닌 파일을 읽었으면 파일 노드 |
+| 남은 시간 | 진행 기록의 최근 속도 | 현재 단계의 남은 시간. 전체 실행의 남은 시간은 다음 단계의 양을 미리 알 수 없어 보여주지 않음 |
+| loss 와 `eval/*` 곡선 | 이미 있는 `training.jsonl` | 스텝별 곡선. 이 파일을 쓰지 않는 레시피(`data_*`, `tts_*`, `wakeword` 등)는 곡선 없음 |
+| 기준 실험과의 차이 | `manifest.json` 의 `validate`(학습) 또는 `report`(평가) 결과, `config.yaml`, `training.jsonl` | 지표마다 값과 기준 대비 차이, 값이 다른 설정, 스텝이나 진행률로 겹친 곡선. 데이터 단계의 지문이 기준과 다르면 경고 |
+| GPU 사용률과 메모리 | `nvidia-smi` | GPU 마다 현재 값. 명령이 없는 장비(Mac)에서는 영역을 숨김 |
+| 최근 로그 | 이미 있는 `pipeline.log` | 마지막 부분만. 성공한 HTTP 요청과 404 는 기본으로 빼고, 429 나 500 은 남김 |
+| 실패 이유 | 진행 기록 | 예외 종류와 메시지. `pipeline.log` 에는 예외가 남지 않는다 |
+
+**실행 상태**
+
+| 상태 | 판정 |
+|---|---|
+| 실행 중 | 생존 신호가 최근에 갱신됨 |
+| 다른 실행을 기다림 | 같은 단계를 다른 실행이 만들고 있어 잠금을 기다림 |
+| 완료 | 계획한 단계가 모두 끝남 |
+| 실패 | 단계가 예외로 끝남 |
+| 취소됨 | Ctrl+C 또는 Job 취소로 멈춤 |
+| 프로세스 종료됨 | 실행 중으로 기록됐지만 생존 신호가 25초 넘게 없고, 실행이 쥐고 있던 `progress.json.lock` 이 풀려 있음(강제 종료, 메모리 부족, 서버 재부팅) |
+| 응답 없음 | 생존 신호가 60초 넘게 없지만 잠금이 남아 있거나 잠금 파일이 없어 끝났는지 확인되지 않음 |
+| 정체 의심 | 살아 있지만 진행이 3분과 평소 한 단위 시간의 10배 중 긴 쪽보다 오래 멈춤. 속도를 모르거나 마지막 저장 중이면 판정하지 않음 |
+| 알 수 없음 | 화면이 서버와 연결되지 않아 마지막에 받은 상태가 실행 중이던 것. 화면에서만 판정하고, 실패나 종료로 바꾸지 않음 |
+| 예전 실행 | 진행 기록이 없는 예전 실험. 레시피의 마지막 단계(`select`, `validate`, `report`)의 결과가 있으면 화면에 완료로, 없으면 미완료로 표시. 미완료가 중단인지 실패인지는 기록이 없어 구분하지 않음. 시작과 종료는 `config.yaml` 과 `manifest.json` 의 파일 시각이고, 여러 번 실행했을 수 있어 걸린 시간은 보여주지 않음 |
+
+생존 신호는 진행률과 별개로 10초마다 남긴다. Piper 학습이나 벤치마크처럼 오래 진행률을 보내지 않는 구간을 죽은 것으로 잘못 표시하지 않기 위해서다. 화면에는 마지막 진행 시각도 함께 보여 살아 있지만 멈춘 실행을 알아볼 수 있게 한다.
+
+**지켜야 할 조건**
+
+- 진행 기록에 실패해도(디스크 부족 등) 학습은 계속된다. 경고 로그만 남긴다.
+- 기록은 초당 한 번 이하로, 학습과 다른 스레드에서 쓴다. 스텝이 빠른 학습을 늦추지 않는다.
+- 진행 기록은 실험 지문에 들어가지 않는다. 기존 실험 키와 캐시가 그대로 유효하다.
+- 같은 실험을 다시 실행하면 그 실험의 기록을 새 실행의 것으로 바꾼다. 잠금을 기다리는 두 번째 실행이 앞선 실행의 진행률을 덮어쓰면 안 된다.
+- 남은 시간은 시작 이후 평균이 아니라 최근 속도로 계산한다. 첫 스텝의 커널 컴파일과 중간부터 재개한 실행이 평균을 왜곡한다.
+- 화면에 나오는 값은 모두 텍스트로만 넣는다. 로그와 메모에는 모델 출력이 섞일 수 있다.
+- 조회 API 는 기존 `API_TOKEN` 과 `API_PATHS` 규칙을 따른다.
+
+**범위 밖**
+
+- 실행, 취소, 재시도 버튼.
+- 아직 시작하지 않은 실험과 실험 사이의 순서. 쉘 스크립트나 에이전트가 정하는 순서는 llmclick 이 알지 못한다.
+- 여러 서버를 한 화면에 모으기, 알림.
+- 레시피가 다른 실험의 비교, 같은 항목끼리 짝지은 비교. 뒤의 것은 `evaluation_compare` 가 맡는다.
+- 이 기능이 들어가기 전에 시작한 실행의 진행률과 단계 연결선. 완료한 단계와 실험 그래프는 기존 `manifest.json` 과 `config.yaml` 로 보여준다.
+- 화면에서 파이프라인을 만들거나 고치기. 그래프는 보기 전용이고 정본은 YAML config 다.
+
+**처리 흐름**
+
+쓰는 쪽(실행 프로세스)과 읽는 쪽(서버)은 파일로만 만난다. 서로를 import 하거나 호출하지 않는다.
+
+```
+llmclick run  --+
+                +-- Pipeline.run -- RunRecorder --+-- 기존 보고(터미널 막대, Job 상태)
+POST /api/jobs -+                                 +-- output/<실험>/progress.json
+                    training_loop ------------------- output/_stages/train-<지문>/training.jsonl
+                    Experiment.logging -------------- output/<실험>/pipeline.log
+                                                              |
+/monitor (정적 파일) -- /api/runs, /api/system/gpus -- RunStore (읽기만)
+```
+
+- **쓰기**: `Pipeline` 이 받은 `Progress` 를 `RunRecorder` 로 감싼다. 단계 코드는 지금처럼 `self.progress.update` 만 부른다. `update` 는 메모리의 값만 바꾸고, 기록 스레드가 1초마다 바뀐 것이 있으면, 없어도 10초마다 파일을 원자적으로 교체한다. 시작과 끝은 바로 쓴다. 다중 GPU 학습은 첫 프로세스의 진행률이 부모로 모이므로 따로 할 일이 없다.
+- **같은 실험의 중복 실행**: 실행이 `progress.json.lock` 을 기다리지 않고 잡아 본다. 못 잡은 실행은 평소대로 돌되 기록하지 않으므로 앞선 실행의 진행률이 남는다. 프로세스가 죽으면 운영체제가 잠금을 푼다.
+- **읽기**: `RunStore` 가 기록을 읽어 상태, 남은 시간, 그래프의 열 위치까지 계산한다. 화면은 받은 값을 그리기만 한다. 시각 비교를 서버에서만 하므로 브라우저 시계가 달라도 맞는다.
+- **실험 연결**: `config.yaml` 의 문자열 중 `/` 가 있고 300자 이하인 것만 경로 후보로 본다(판정 문장 같은 긴 프롬프트가 섞여 있음). `output/<실험>/select` 는 `_stages` 로 가는 심볼릭 링크라서, 링크를 풀지 않은 경로로 실험 이름을 찾는다. 존재하지 않는 경로는 버린다. 결과는 파일의 수정 시각을 키로 메모리에 둔다.
+
+**진행 기록 형식**: `output/<실험>/progress.json`. 시각은 UTC ISO 8601.
+
+| 필드 | 값 |
+|---|---|
+| `experiment`, `recipe` | 실험 키, 레시피 |
+| `started_at`, `heartbeat_at`, `progressed_at`, `ended_at` | 시작, 마지막 생존 신호, 마지막 진행, 끝(실행 중이면 null) |
+| `outcome` | `running`, `waiting`, `done`, `failed`, `cancelled` |
+| `error` | 실패했을 때 예외 종류와 메시지, 2,000자까지 |
+| `stages` | 순서대로 `{name, reads, status, directory, started_at, ended_at}`. `reads` 는 이 단계가 읽는 단계, `directory` 는 단계가 시작된 뒤에 채움 |
+| `current`, `done`, `total`, `note` | 실행 중인 단계와 그 안의 진행 |
+| `rate` | 최근 기록 60개(최대 약 1분, 스텝이 느리면 더 긴 구간)에서 잰 초당 처리량. 단계가 바뀌거나 `done` 이 줄면 다시 재고, `total` 마다 따로 재서 학습 중간의 평가가 학습 속도를 지우지 않음 |
+
+**구현 파일**
+
+| 파일 | 층 | 역할 |
+|---|---|---|
+| `core/run_record.py` | schema | `RunRecord`, `StageRecord`: 쓰는 쪽과 읽는 쪽이 공유하는 `progress.json` 의 형식 |
+| `core/run_recorder.py` | service | `RunRecorder(Progress)`: 받은 보고를 원래 보고 대상에 넘기고 기록 스레드로 `progress.json` 을 씀 |
+| `core/progress_reporter.py` | service | `begin` 이 단계 이름과 읽는 단계를, `stage_started` 가 단계 디렉터리를, `end` 가 예외를 받음 |
+| `core/pipeline_runner.py` | service | 진행 보고를 `RunRecorder` 로 감싸고 위 세 값을 넘김 |
+| `core/file_store.py` | common | 기다리지 않고 잠금을 시도하는 `try_locked` |
+| `core/config/experiment_store.py` | common | 파일 이름 상수 `PROGRESS`, `TRAINING_LOG` |
+| `modeling/tuning/training_loop.py` | service | `training.jsonl` 이름을 위 상수로 |
+| `core/api/run_store.py` | service | `RunStore`: 실행 목록, 상태와 남은 시간 판정, 지표와 로그를 끝에서부터 읽기 |
+| `core/api/experiment_graph.py` | service | `ExperimentGraph`: `config.yaml` 의 경로로 실험이 읽은 것과 읽힌 곳을 찾음 |
+| `core/api/experiment_groups.py` | service | `groups`: 분류 정보가 없는 예전 실험의 묶음 추정. 서로 읽고 읽힌 실험을 한 묶음으로, 혼자 남은 실험은 이름의 앞부분으로 묶음 |
+| `core/api/stage_graph.py` | service | `stage_graph`: 단계 노드의 열 위치와 같은 종류(`score:*`) 묶기 |
+| `core/api/stage_description.py` | service | `stage_description`: 레시피와 단계 이름으로 그 단계가 하는 일 한 문장 |
+| `core/api/gpu_reader.py` | client | `GpuReader`: `nvidia-smi` 호출(5초 타임아웃, 5초 동안 결과 재사용) |
+| `core/api/run_comparison.py` | service | `RunComparison`: 실험들의 최종 지표와 기준 대비 차이, 다른 설정, 데이터가 같은지 |
+| `core/score_verdict.py` | common | `verdict`: 차이가 95% 구간을 넘는지. `evaluation_compare` 와 같은 규칙 |
+| `core/api/api_schema.py` | schema | `RunSummary`, `ListedRun`, `RunDetail`, `Graph`, `RunMetrics`, `RunLog`, `Comparison`, `GpuStatus` |
+| `core/api/routers/run_channel.py` | api | `/api/runs` 조회 네 개, `/api/comparison` |
+| `core/api/routers/system_channel.py` | api | `/api/system/gpus` |
+| `core/api/routers/__init__.py` | api | `run_channel_router`, `comparison_router` 추가 |
+| `core/api/api_app.py` | api | 라우터 등록, `/monitor` 에 정적 파일 연결 |
+| `core/api/monitor/index.html`, `core/api/monitor/monitor.css` | view | 화면 뼈대와 모양 |
+| `core/api/monitor/monitor.js` | view | 주기적 조회, 실행 목록, 카드, 로그 |
+| `core/api/monitor/pipeline_graph.js` | view | 실험 그래프와 단계 그래프를 같은 함수로 그림. 노드는 HTML, 연결선은 SVG |
+| `core/api/monitor/metric_chart.js` | view | 지표 하나의 카드. 기록한 값과 이동 평균을 겹친 SVG 곡선, 여러 실험을 겹친 곡선 |
+| `core/api/monitor/comparison_view.js` | view | 비교 화면: 실험 고르기, 지표 표, 다른 설정 표, 겹친 곡선 |
+| `core/api/monitor/page_text.js` | view | 화면의 부분들이 함께 쓰는 요소 만들기와 시각 표기 |
+| `core/api/monitor/icon_set.js` | view | 아이콘과, 레시피 이름으로 고르는 종류(데이터, 학습, 평가, 내보내기) |
+
+화면은 빌드 과정과 외부 라이브러리 없이 브라우저의 ES 모듈과 SVG 로 만든다. 화면이 하나이고 그래프가 작아서 React 와 그래프 라이브러리가 필요 없고, 원격 서버에 Node 를 설치하지 않아도 되며, 인터넷이 막힌 서버에서도 열린다. 새 Python 의존성도 없다.
+
+**테스트**
+
+| 종류 | 파일 | 보장하는 것 |
+|---|---|---|
+| 단위 | `tests/unit/test_run_monitor_run_recorder.py` | 원래 보고로 전달, 초당 처리량, 쓰기 실패에도 실행 계속, 중복 실행이 덮어쓰지 않음 |
+| 단위 | `tests/unit/test_run_monitor_run_store.py` | 상태 판정(프로세스 종료됨, 응답 없음, 정체 의심, 예전 실행 포함), 예전 실행의 완료 여부, 이어 읽기, 쓰는 중인 마지막 줄 제외, HTTP 요청 로그 제외 |
+| 단위 | `tests/unit/test_run_monitor_experiment_graph.py` | 심볼릭 링크 경로와 긴 프롬프트, 파일, 읽을 수 없는 config |
+| 단위 | `tests/unit/test_run_monitor_experiment_groups.py` | 읽는 관계로 묶기와 묶음의 이름, 이름의 앞부분으로 묶기 |
+| 단위 | `tests/unit/test_run_monitor_stage_description.py` | 모든 레시피의 모든 단계에 설명이 있는지, 이름이 같아도 하는 일이 다르면 설명도 다른지 |
+| 단위 | `tests/unit/test_run_monitor_stage_graph.py` | 열 위치, 단계 묶기와 묶음의 상태 |
+| 단위 | `tests/unit/test_run_monitor_run_comparison.py` | 차이와 판정, 표준오차가 없을 때, 다른 설정만, 데이터가 다름, 다른 레시피 거부 |
+| 단위 | `tests/unit/test_run_monitor_gpu_reader.py` | `nvidia-smi` 없음, 타임아웃, `[N/A]` 값(명령은 mock) |
+| 통합 | `tests/integ/test_run_monitor.py` | 작은 파이프라인 실행을 `/api/runs` 로 조회, 실패와 취소, 두 학습의 비교, 401 과 경로 이탈, `/monitor` 응답 |
+
+화면 스크립트는 자동 테스트가 없다. 계산을 서버에 두어 Python 테스트로 검증하고, 화면은 고칠 때 브라우저로 확인한다.
+
+**제약과 미구현**:
+- `kill` 로 받은 SIGTERM 은 Python 이 정리 없이 끝나므로 취소가 아니라 25초 뒤 프로세스 종료됨으로 보인다.
+- Job API 에서 워커를 기다리는 Job 은 아직 시작하지 않은 실행이라 나오지 않는다.
+- 실험 그래프는 경로로만 연결을 안다. 실험의 결과를 손으로 옮기거나 고친 파일(`output/gateway_review/reviewed.jsonl` 등)을 읽으면 그 파일에서 연결이 끊긴다.
+- 유의한 차이인지는 표준오차가 있는 지표(벤치마크 평가)만 판정한다. 학습의 검증 결과에는 표준오차가 없어 차이만 보여준다. 어느 방향이 좋은지는 지표마다 달라 표시하지 않는다.
+- 분류 정보는 실험 키와 지문에 들어가지 않는다. Category 를 바꿔 다시 실행해도 만든 단계를 재사용하고, 적지 않고 다시 실행하면 앞서 적은 값이 남는다.
+- 평가 레시피가 예전 실험의 `config.yaml` 을 다시 읽으므로, `task_type` 은 스키마가 아니라 실행을 받는 입구(CLI, HTTP)에서 필수로 검사한다(`BaseConfig.require_labels`).
+- 분류 정보가 없는 예전 실험의 묶음은 읽는 관계와 이름으로 정한다. 관계없는 두 작업이 같은 데이터를 읽거나 한 비교 평가에 들어가면 한 묶음이 된다.
+- 비교할 실험은 목록에 나오는 200개 안에서 고른다. 표의 이름이 다르면(지표 이름을 바꾼 버전 등) 다른 지표로 본다.
+- 첫 버전은 서버를 실행한 디렉터리의 `output/` 만 본다. config 의 `output_dir` 을 다른 곳으로 바꾼 실행은 나오지 않는다.
+
+---
+
 ### tts_piper: Piper 음성 미세조정
 
 **설명**: 녹음과 텍스트로 Piper(VITS) 음성을 시작 가중치에서 미세조정해 음성 파일로 내보내고, 검증 텍스트를 읽혀 Whisper WER, 길이 비, UTMOS, DNSMOS, 화자 유사도로 청취 검증한다. `validation.phrases` 의 고정 응답은 잡음 제거 필터를 건 버전과 원본 중 잘 들리는 쪽을 `phrases/` 에 남긴다.
@@ -1281,10 +1440,11 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `core/__init__.py` | 프레임워크 패키지 | 전체 |
 | `core/cli_app.py` | `llmclick run`, `validate`, `recipes`, `serve` | 전체 |
 | `core/config/experiment_store.py` | 지문으로 이름 붙인 공유 스테이지 디렉터리와 실험 디렉터리 | 전체 |
-| `core/config/config_schema.py` | 모든 레시피가 공유하는 config 키(`BaseConfig`), 나중에 더한 키는 기본값이면 지문에서 빼는 `added_keys` | 전체 |
+| `core/run_questions.py` | `llmclick run` 이 터미널에서 config 에 없는 이름과 분류 정보를 물음 | 전체 |
+| `core/config/config_schema.py` | 모든 레시피가 공유하는 config 키(`BaseConfig`)와 분류 정보(`Labels`), 나중에 더한 키는 기본값이면 지문에서 빼는 `added_keys` | 전체 |
 | `core/logger.py` | structlog 로깅, `LOG_FORMAT` 에 따라 콘솔 또는 JSON | 전체 |
 | `core/pipeline_runner.py` | 스테이지를 순서대로 실행하고 이미 만든 것은 건너뛰는 러너, `@recipe` 등록 | 전체 |
-| `core/progress_reporter.py` | 진행률 보고(터미널 바, Job 상태), 취소 | 전체 |
+| `core/progress_reporter.py` | 진행률 보고(터미널 바, Job 상태), 취소. 파일 기록은 `run_monitor` 의 `core/run_recorder.py` | 전체 |
 | `core/recipe_registry.py` | 이름 레지스트리, `RECIPES`, `catalogue()` | 전체 |
 | `core/settings.py` | 환경 변수와 `LLMCLICK_ENV` 파일 설정(`PIPER_PYTHON`, `LLAMA_CPP_DIR` 등) | 전체 |
 | `core/stage_base.py` | 입력으로 지문을 매기고 두 번 실행해도 안전한 스테이지 단위 | 전체 |
@@ -1348,4 +1508,4 @@ YAML 설정 하나를 모델 하나로 만드는 파이프라인 서비스. conf
 | `environment/.env.sample` | 환경 변수 예시 | 전체 |
 | `website/scripts/sync.py` | 문서 사이트 생성: `website/intros/` 의 글, README 의 절, 코드에서 뽑은 레퍼런스, `website/data/*.yaml` 의 점수로 그린 다각형 차트 | 전체 |
 
-공통 모듈의 테스트: 단위 `tests/unit/test_framework_file_store.py`, `tests/unit/test_framework_logger.py`, `tests/unit/test_framework_recipe_registry.py`, `tests/unit/test_framework_settings.py`, `tests/unit/test_framework_config_schema.py`, `tests/unit/test_framework_modeling_stages.py`, `tests/unit/test_framework_website_pages.py`(모든 레시피에 문서 페이지가 있는지, 메뉴와 페이지 목록이 같은지), 통합 `tests/integ/test_framework.py`. 테스트 보조: `tests/conftest.py`(외부 접속 차단, `CORPUS` 에 고정한 샘플 파일로 만든 작은 무작위 LM, 공유 fixture), `tests/recipe_inputs.py`(레시피별 config 와 입력 행), `tests/recipe_fakes.py`(가짜 wandb, lm-evaluation-harness), `tests/speech_fakes.py`(가짜 Piper, Whisper, openWakeWord 전처리).
+공통 모듈의 테스트: 단위 `tests/unit/test_framework_file_store.py`, `tests/unit/test_framework_logger.py`, `tests/unit/test_framework_recipe_registry.py`, `tests/unit/test_framework_settings.py`, `tests/unit/test_framework_config_schema.py`, `tests/unit/test_framework_run_questions.py`, `tests/unit/test_framework_modeling_stages.py`, `tests/unit/test_framework_website_pages.py`(모든 레시피에 문서 페이지가 있는지, 메뉴와 페이지 목록이 같은지), 통합 `tests/integ/test_framework.py`. 테스트 보조: `tests/conftest.py`(외부 접속 차단, `CORPUS` 에 고정한 샘플 파일로 만든 작은 무작위 LM, 공유 fixture), `tests/recipe_inputs.py`(레시피별 config 와 입력 행), `tests/recipe_fakes.py`(가짜 wandb, lm-evaluation-harness), `tests/speech_fakes.py`(가짜 Piper, Whisper, openWakeWord 전처리).

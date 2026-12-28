@@ -2,6 +2,7 @@
 pipeline:
   recipe: asr_cohere
   name: cohere-transcribe-2-nano
+  task_type: Model Tuning
   seed: 20261225
   output_dir: ./output
 

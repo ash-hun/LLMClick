@@ -1,10 +1,14 @@
 """Request and response bodies of the API; the config itself is the recipe's schema (core.config.config_schema.BaseConfig)."""
 
-from typing import Any
+from typing import Any, Literal
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-EXAMPLE_CONFIG: dict[str, Any] = {"pipeline": {"recipe": "llm_sft", "name": "sft-qwen3.5-0.8b", "seed": 20260920, "output_dir": "./output"},
+from core.config.config_schema import Organization, TaskType
+
+EXAMPLE_CONFIG: dict[str, Any] = {"pipeline": {"recipe": "llm_sft", "name": "sft-qwen3.5-0.8b", "organization": "Personal", "category": "Chat model",
+                                               "task_type": "Model Tuning", "seed": 20260920, "output_dir": "./output"},
                                   "model": {"architecture": "hybrid", "name": "Qwen/Qwen3.5-0.8B", "revision": "2fc06364715b967f1860aea9cf38778875588b17"},
                                   "data": {"sources": [{"name": "local_jsonl", "path": "samples/llm_sft.jsonl"}], "validation": 0.1},
                                   "training": {"epochs": 1, "lr": 1.0e-5, "batch_size": 4, "accumulation": 2, "max_length": 512, "max_steps": 4},
@@ -64,3 +68,118 @@ class JobResponse(BaseModel):
     device_slot: int | None = Field(default=None, description="Which worker, and so which accelerator, ran the job")
     result: dict[str, Any] | None = Field(default=None, description="Every stage's outputs, once the job is done")
     error: str | None = Field(default=None, description="Why the job failed")
+
+
+RunState = Literal["running", "waiting", "done", "failed", "cancelled", "died", "lost", "unrecorded"]
+
+
+class RunSummary(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "experiment": "sft-qwen3.5-0.8b-14fc97a0", "recipe": "llm_sft", "organization": "Personal", "category": "Chat model",
+        "task_type": "Model Tuning", "state": "running", "current": "train", "done": 198, "total": 320,
+        "remaining_seconds": 1080.0, "started_at": "2026-12-28T05:02:11Z", "ended_at": None}]})
+    experiment: str = Field(description="Experiment key")
+    recipe: str = Field(description="The recipe the config names")
+    organization: Organization | None = Field(description="Null for an experiment from before the labels")
+    category: str | None = Field(description="The work it belongs to, as its config says")
+    task_type: TaskType
+    state: RunState = Field(description="died: its process is gone without having said how it ended; lost: said to be running, but silent for a minute; unrecorded: ran before runs were recorded")
+    current: str | None = Field(default=None, description="The running stage, or the one a stopped run was in")
+    done: int = Field(default=0, description="Finished units of the current stage")
+    total: int | None = Field(default=None, description="All units of the current stage, when it says")
+    remaining_seconds: float | None = Field(default=None, description="For the current stage, at its latest pace")
+    finished: bool = Field(default=False, description="Whether it built what it was started for; known of an unrecorded run too, by the result of its recipe's last stage")
+    stalled: bool = Field(default=False, description="Alive, but far longer without progress than its pace explains")
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+
+
+class ListedRun(RunSummary):
+    group: str = Field(description="Its category, or `None`; for an experiment from before the labels, a guess from what it reads and its name")
+
+
+class GraphMember(BaseModel):
+    id: str
+    state: str
+
+
+class GraphNode(BaseModel):
+    id: str
+    label: str
+    kind: Literal["stage", "experiment", "file"]
+    state: str | None = Field(default=None, description="A stage's status or an experiment's state; none for a file")
+    description: str | None = Field(default=None, description="What a stage does, in a sentence")
+    column: int = Field(description="Position from left to right: after everything it reads")
+    members: list[GraphMember] = Field(default=[], description="The stages one node stands for (`score:gsm8k`, `score:mmlu`, ...)")
+
+
+class GraphEdge(BaseModel):
+    source: str
+    target: str
+
+
+class Graph(BaseModel):
+    nodes: list[GraphNode] = []
+    edges: list[GraphEdge] = []
+
+
+class RunDetail(RunSummary):
+    note: str = Field(default="", description="What the current stage says it is doing")
+    error: str | None = Field(default=None, description="Why the run failed")
+    rate: float | None = Field(default=None, description="Units per second, over the latest reports")
+    elapsed_seconds: float | None = Field(default=None, description="Of the current stage while it runs, of the whole run once it ended")
+    seconds_since_progress: float | None = None
+    seconds_since_heartbeat: float | None = None
+    has_metrics: bool = Field(description="Whether a stage of this run logs its training steps")
+    stages: Graph = Field(description="The run's stages and what each reads")
+    experiments: Graph = Field(description="The experiments and files this one reads, and the experiments that read it")
+
+
+class RunMetrics(BaseModel):
+    points: list[dict[str, float | None]] = Field(description="Training steps in order: `step`, `loss`, `lr` and the method's own numbers")
+    offset: int = Field(description="Pass it to the next call to get only what is new")
+    more: bool = Field(description="More steps are already there: call again")
+    reset: bool = Field(description="The log was rewritten since `offset`: these points start from the first step")
+
+
+class RunLog(BaseModel):
+    lines: list[str]
+    hidden: int = Field(default=0, description="HTTP requests left out of the part of the log that was read")
+
+
+class Score(BaseModel):
+    value: float
+    stderr: float | None = None
+    delta: float | None = Field(default=None, description="To the baseline")
+    margin: float | None = Field(default=None, description="Half the 95% interval of the difference; null without two standard errors")
+    decided: bool | None = Field(default=None, description="Whether the difference is larger than `margin`; null when that is unknown")
+
+
+class MetricRow(BaseModel):
+    name: str
+    scores: list[Score | None] = Field(description="In the order of `runs`; null where a run did not measure it")
+
+
+class SettingRow(BaseModel):
+    key: str = Field(examples=["training.lr"])
+    values: list[Any] = Field(description="In the order of `runs`; null where a config does not have it")
+
+
+class Comparison(BaseModel):
+    recipe: str
+    runs: list[RunSummary] = Field(description="The baseline first")
+    metrics: list[MetricRow] = Field(description="What the last stage measured: `validate` of a training, `report` of an evaluation")
+    settings: list[SettingRow] = Field(description="Only settings that differ")
+    same_settings: int = Field(description="How many settings are the same in all runs")
+    same_data: list[bool | None] = Field(description="Whether a run's data stage had the baseline's inputs; null when unknown")
+
+
+class GpuStatus(BaseModel):
+    index: int
+    name: str
+    utilization: float | None = Field(description="Percent; like every figure here, null when the device does not report it")
+    memory_used_mib: float | None
+    memory_total_mib: float | None
+    temperature: float | None
+    power_watts: float | None
+    power_limit_watts: float | None

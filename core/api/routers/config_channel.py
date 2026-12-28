@@ -22,6 +22,7 @@ def parse(config_path: str | None, config: dict[str, Any] | None, **options: Any
             built = pipeline_runner.load(config_path, **options)
         else:
             built = pipeline_runner.build(config or {}, **options)
+        built.config.require_labels()
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"No such config: {config_path}") from None
     except (ValueError, yaml.YAMLError) as error:

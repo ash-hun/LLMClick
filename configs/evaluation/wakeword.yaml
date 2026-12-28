@@ -8,6 +8,7 @@
 pipeline:
   recipe: evaluation_wakeword
   name: jarvis-wake-eval
+  task_type: Evaluation
   seed: 20261017
   output_dir: ./output
 

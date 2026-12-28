@@ -3,6 +3,7 @@
 pipeline:
   recipe: evaluation_custom
   name: sft-qwen3.5-0.8b-on-samples
+  task_type: Evaluation
   output_dir: ./output
 
 model:

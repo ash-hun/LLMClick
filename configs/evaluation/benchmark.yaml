@@ -5,6 +5,7 @@
 pipeline:
   recipe: evaluation_benchmark
   name: sft-qwen3.5-0.8b-benchmarks
+  task_type: Evaluation
   output_dir: ./output
 
 model:

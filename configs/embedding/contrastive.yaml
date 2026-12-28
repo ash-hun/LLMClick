@@ -2,6 +2,7 @@
 pipeline:
   recipe: embedding_contrastive
   name: contrastive-qwen3-embedding-0.6b
+  task_type: Model Tuning
   seed: 20260920
   output_dir: ./output
 

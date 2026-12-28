@@ -11,6 +11,7 @@ from core.stage_base import ConfigT, Outputs, Stage
 from core.file_store import locked, sha256_json
 from core.config.config_schema import BaseConfig
 from core.progress_reporter import Progress
+from core.run_recorder import RunRecorder
 from core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -22,9 +23,9 @@ class Pipeline(Generic[ConfigT]):
     stage_classes: ClassVar[tuple[type[Stage[Any]], ...]]  # in execution order
 
     def __init__(self, config: ConfigT, progress: Progress | None = None) -> None:
-        self.config = config
-        self.progress = progress or Progress()
         self.experiment = Experiment(config)
+        self.config = self.experiment.config
+        self.progress: Progress = RunRecorder(progress or Progress(), self.experiment.root, self.kind)
         self.stages = self.build_stages()
         seen: set[str] = set()
         for name, stage in self.stages.items():
@@ -91,11 +92,11 @@ class Pipeline(Generic[ConfigT]):
     def run_stage(self, name: str, done: dict[str, Outputs]) -> Outputs:
         stage, key = self.stages[name], self.fingerprint(name)
         workdir = self.experiment.stage_dir(stage.scope or name, key)
-        self.progress.stage_started(name)
+        self.progress.stage_started(name, workdir)
 
         def waiting() -> None:  # another run (CLI or job) holds this stage; its result is reused when it is done
             logger.info("stage_blocked", experiment=self.experiment.key, stage=name, reason="another run is building it")
-            self.progress.update(0, None, "waiting for another run that is building this stage")
+            self.progress.stage_blocked()
 
         try:
             # The lock makes "is it built?" and "build it" one step, across threads and processes.
@@ -121,13 +122,17 @@ class Pipeline(Generic[ConfigT]):
         experiment.ensure()
         plan = self.plan()
         done: dict[str, Outputs] = {}
-        self.progress.begin(experiment.key, plan)
+        error: BaseException | None = None
+        self.progress.begin(experiment.key, {name: self.stages[name].dependencies() for name in plan})
         try:
             with experiment.logging():
                 for name in plan:
                     done[name] = self.run_stage(name, done)
+        except BaseException as raised:
+            error = raised
+            raise
         finally:
-            self.progress.end()
+            self.progress.end(error)
         return {"experiment": experiment.key, "directory": str(experiment.root), "stages": done}
 
 
@@ -138,10 +143,15 @@ def recipe(cls: type[Pipeline[Any]]) -> type[Pipeline[Any]]:
     return registered
 
 
+def flat(raw: dict[str, Any]) -> dict[str, Any]:
+    """A config in the shape of the YAML, its optional `pipeline:` block beside the sections."""
+    return {**raw.get("pipeline", {}), **{key: value for key, value in raw.items() if key != "pipeline"}}
+
+
 def build(raw: dict[str, Any], progress: Progress | None = None) -> Pipeline[Any]:
     """A config (YAML shape: optional `pipeline:` block plus sections) -> its recipe's pipeline, validated."""
     load_channels()
-    merged = {**raw.get("pipeline", {}), **{key: value for key, value in raw.items() if key != "pipeline"}}
+    merged = flat(raw)
     kind = merged.get("recipe")
     if not isinstance(kind, str) or kind not in RECIPES:
         raise ValueError(f"pipeline.recipe is {kind!r}; registered: {RECIPES.names()}")
@@ -149,5 +159,9 @@ def build(raw: dict[str, Any], progress: Progress | None = None) -> Pipeline[Any
     return cls(cls.config_class(**merged), progress)
 
 
+def read(path: str | Path) -> dict[str, Any]:
+    return yaml.safe_load(Path(path).read_text()) or {}
+
+
 def load(path: str | Path, progress: Progress | None = None) -> Pipeline[Any]:
-    return build(yaml.safe_load(Path(path).read_text()) or {}, progress)
+    return build(read(path), progress)

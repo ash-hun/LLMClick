@@ -72,7 +72,7 @@ def test_the_api_knows_the_recipe_and_confines_its_paths(trained: dict[str, Any]
     recipes = client.get("/api/system/recipes").json()
     assert recipes["evaluation_custom"]["stages"] == ["rows", "score", "report"]
     assert "local_jsonl" in recipes["evaluation_custom"]["source"] and "base" in recipes["evaluation_custom"]["checkpoint"]
-    body = evaluation(trained["directory"], "samples/llm_sft.jsonl", tmp_path)
+    body = {**evaluation(trained["directory"], "samples/llm_sft.jsonl", tmp_path), "task_type": "Evaluation"}
     assert client.post("/api/config/validate", json=body).status_code == 200
     outside = {**body, "model": {**body["model"], "experiment": "/etc"}}
     assert client.post("/api/config/validate", json=outside).status_code == 403

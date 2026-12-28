@@ -4,6 +4,7 @@
 pipeline:
   recipe: llm_decision_sft
   name: gateway-routing-qwen3-0.6b
+  task_type: Model Tuning
   seed: 20261211
   output_dir: ./output
 

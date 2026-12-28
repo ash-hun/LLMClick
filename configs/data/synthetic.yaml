@@ -5,6 +5,7 @@
 pipeline:
   recipe: data_synthetic
   name: topics-ko-sft
+  task_type: Generate Data
   seed: 20260920
   output_dir: ./output
 

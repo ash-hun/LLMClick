@@ -31,7 +31,7 @@ Compare the result with the model you started from on the same held-out recordin
 [`evaluation_custom`](../../evaluation/custom) and `checkpoint: base`:
 
 ```yaml
-pipeline: {recipe: evaluation_custom, name: cohere-nano-base}
+pipeline: {recipe: evaluation_custom, name: cohere-nano-base, task_type: Evaluation}
 model: {experiment: output/cohere-transcribe-2-nano-<hash>, checkpoint: base}
 data: {sources: [{name: local_jsonl, path: output/cohere-transcribe-2-nano-<hash>/data/validation.jsonl}]}
 ```

@@ -9,6 +9,7 @@
 pipeline:
   recipe: evaluation_decision
   name: gateway-routing-on-human
+  task_type: Evaluation
   output_dir: ./output
 
 model:

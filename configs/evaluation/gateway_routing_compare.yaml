@@ -7,6 +7,7 @@
 pipeline:
   recipe: evaluation_compare
   name: gateway-routing-candidates
+  task_type: Evaluation
   output_dir: ./output
 
 runs:
