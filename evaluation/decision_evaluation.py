@@ -12,7 +12,7 @@ from typing import Any, ClassVar, Literal
 import torch
 from pydantic import Field
 
-from core.config.config_schema import Section
+from core.config.config_schema import Labels, Section
 from core.progress_reporter import Progress
 from core.stage_base import Outputs, Stage
 from core.device_selector import resolve_device
@@ -160,7 +160,8 @@ class DecisionScoreStage(Stage[MeasureSettings]):
         return stage
 
     def identity(self) -> Any:
-        return [super().identity(), self.settings.model_dump(mode="json"), SourceExperiment(self.model).identity()]
+        settings = self.settings.model_dump(mode="json", exclude=set(Labels.model_fields))  # `evaluation_decision` gives its whole config
+        return [super().identity(), settings, SourceExperiment(self.model).identity()]
 
     def dependencies(self) -> tuple[str, ...]:
         return (self.rows_stage,)

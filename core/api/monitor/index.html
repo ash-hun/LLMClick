@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:">
+  <title>LLMClick</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="monitor.css">
+  <script type="module" src="monitor.js"></script>
+</head>
+<body>
+  <header>
+    <span class="tile" data-icon="train"></span>
+    <h1>LLMClick</h1>
+    <div id="tabs" role="navigation" aria-label="메뉴">
+      <button id="tab-monitor">Monitoring</button>
+      <button id="tab-compare">Comparing</button>
+    </div>
+    <p id="connection" class="state" title="이 화면이 서버에서 마지막으로 응답을 받은 때"></p>
+  </header>
+  <form id="token" hidden>
+    <label for="token-value">이 서버는 API_TOKEN 이 필요합니다</label>
+    <input id="token-value" type="password" autocomplete="off" required>
+    <button>연결</button>
+  </form>
+  <main>
+    <aside>
+      <div class="panel-head"><h2>Experiments</h2><button id="fold" aria-controls="runs" aria-expanded="true" aria-label="실행 목록" title="실행 목록 접기"></button></div>
+      <nav id="runs" aria-label="실행 목록"></nav>
+    </aside>
+    <article id="run">
+      <p id="message"></p>
+      <div id="comparison" hidden></div>
+      <div id="detail" hidden>
+        <section class="hero">
+          <div class="title">
+            <span class="tile large" id="kind"></span>
+            <div><h2 id="name"></h2><p id="subtitle"></p></div>
+            <span class="chip" id="state"></span>
+          </div>
+          <dl id="stats"></dl>
+          <p id="unknown" class="banner" role="status" hidden></p>
+          <p id="alert" class="banner" role="alert" hidden></p>
+          <div class="halves">
+            <div>
+              <div id="progress">
+                <div class="ends"><span id="progress-title"></span><b id="percent"></b></div>
+                <progress id="bar" max="1" aria-labelledby="progress-title"></progress>
+              </div>
+              <div id="note" class="inset" hidden><small>지금 하는 일</small><p></p></div>
+              <dl id="pace"></dl>
+            </div>
+            <div id="gpu-section" hidden>
+              <div class="ends"><h3>서버 GPU</h3><small>10초마다</small></div>
+              <div id="gpus"></div>
+            </div>
+          </div>
+        </section>
+        <section>
+          <div class="title"><span class="tile" data-icon="stage"></span><h3>Step by steps</h3><small id="stages-count"></small></div>
+          <div id="stages" class="graph"></div>
+          <ul id="members" hidden></ul>
+        </section>
+        <div id="charts" class="charts"></div>
+        <section id="experiments-section">
+          <div class="title"><span class="tile" data-icon="graph"></span><h3>Related Experiments</h3></div>
+          <div id="experiments" class="graph"></div>
+        </section>
+        <section>
+          <div class="title"><span class="tile" data-icon="log"></span><h3>Recently Log</h3><small>pipeline.log</small><button id="http" class="chip" aria-pressed="false" hidden></button></div>
+          <div id="log" tabindex="0" role="log" aria-label="Recently Log"></div>
+        </section>
+      </div>
+    </article>
+  </main>
+</body>
+</html>

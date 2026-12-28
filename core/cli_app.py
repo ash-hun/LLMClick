@@ -8,7 +8,9 @@ from tqdm.contrib.logging import logging_redirect_tqdm
 
 from core.settings import prepare_process
 from core.progress_reporter import BarProgress
+from core.config.config_schema import MissingLabels
 from core.recipe_registry import catalogue
+from core.run_questions import completed
 from core import pipeline_runner
 
 
@@ -32,13 +34,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "recipes":
         print(json.dumps(catalogue(), indent=2))
         return 0
+    try:
+        raw = pipeline_runner.read(args.config)
+        if args.command == "run" and sys.stdin.isatty():
+            raw = completed(raw)
+        built = pipeline_runner.build(raw, BarProgress() if args.command == "run" else None)
+        built.config.require_labels()
+    except MissingLabels as missing:
+        parser.exit(2, f"llmclick: {missing}\n")
     if args.command == "validate":
-        built = pipeline_runner.load(args.config)
         print(json.dumps({"valid": True, "recipe": built.kind, "experiment": built.experiment.key,
                           "directory": str(built.experiment.root), "stages": built.plan()}, indent=2))
         return 0
     with logging_redirect_tqdm():
-        result = pipeline_runner.load(args.config, BarProgress()).run()
+        result = built.run()
     print(json.dumps(result, indent=2))
     return 0
 

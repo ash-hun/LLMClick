@@ -22,6 +22,7 @@
 pipeline:
   recipe: data_synthetic
   name: gateway-routing-claude
+  task_type: Generate Data
   seed: 20261211
   output_dir: ./output
 

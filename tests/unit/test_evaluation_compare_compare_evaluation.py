@@ -3,7 +3,8 @@ differences and confusions of decision runs, and the chart."""
 
 import pytest
 
-from evaluation.compare_evaluation import CompareConfig, mistakes, paired, polygon_chart, primary, verdict
+from evaluation.compare_evaluation import CompareConfig, mistakes, paired, polygon_chart, primary
+from core.score_verdict import verdict
 
 
 def test_config_rules() -> None:

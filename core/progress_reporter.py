@@ -1,6 +1,7 @@
 """Progress reporting: stages call `update`, the caller chooses how it is shown (terminal bars, job state, nothing)."""
 
 from typing import Any
+from pathlib import Path
 
 from tqdm import tqdm
 
@@ -12,11 +13,15 @@ class Cancelled(Exception):
 class Progress:
     """Reports nothing; the base every reporter and every stage is written against."""
 
-    def begin(self, experiment: str, stages: list[str]) -> None:
+    def begin(self, experiment: str, stages: dict[str, tuple[str, ...]]) -> None:
+        """`stages` in the order they run, each with the stages it reads."""
+
+    def stage_started(self, stage: str, directory: Path) -> None:
         pass
 
-    def stage_started(self, stage: str) -> None:
-        pass
+    def stage_blocked(self) -> None:
+        """Another run is building the stage that just started; its result is reused when it is done."""
+        self.update(0, None, "waiting for another run that is building this stage")
 
     def update(self, done: int, total: int | None = None, note: str = "") -> None:
         """Progress inside the running stage; `total` may arrive late or never."""
@@ -24,17 +29,17 @@ class Progress:
     def stage_finished(self, stage: str, status: str) -> None:
         """`status` is done, cached or failed."""
 
-    def end(self) -> None:
-        pass
+    def end(self, error: BaseException | None = None) -> None:
+        """`error` is what stopped the run, None when every stage finished."""
 
 
 class BarProgress(Progress):
     """Two terminal bars: stages of the pipeline, and steps of the running stage. Silent when stderr is not a terminal."""
 
-    def begin(self, experiment: str, stages: list[str]) -> None:
+    def begin(self, experiment: str, stages: dict[str, tuple[str, ...]]) -> None:
         self.outer = tqdm(total=len(stages), desc=experiment, unit="stage", position=0, disable=None)
 
-    def stage_started(self, stage: str) -> None:
+    def stage_started(self, stage: str, directory: Path) -> None:
         self.outer.set_postfix_str(stage)
         self.inner = tqdm(desc=stage, position=1, leave=False, disable=None)
 
@@ -52,7 +57,7 @@ class BarProgress(Progress):
         self.outer.set_postfix_str(f"{stage}: {status}")
         self.outer.update(1)
 
-    def end(self) -> None:
+    def end(self, error: BaseException | None = None) -> None:
         self.outer.close()
 
 
@@ -73,10 +78,10 @@ class StateProgress(Progress):
         if self.cancelled:
             raise Cancelled("the job was cancelled")
 
-    def begin(self, experiment: str, stages: list[str]) -> None:
+    def begin(self, experiment: str, stages: dict[str, tuple[str, ...]]) -> None:
         self.state.update(experiment=experiment, stages={stage: "pending" for stage in stages})
 
-    def stage_started(self, stage: str) -> None:
+    def stage_started(self, stage: str, directory: Path) -> None:
         self.check()
         self.state["stages"][stage] = "running"
         self.state.update(current=stage, done=0, total=None, note="")
@@ -90,7 +95,7 @@ class StateProgress(Progress):
     def stage_finished(self, stage: str, status: str) -> None:
         self.state["stages"][stage] = status
 
-    def end(self) -> None:
+    def end(self, error: BaseException | None = None) -> None:
         self.state["current"] = None
 
     def snapshot(self) -> dict[str, Any]:

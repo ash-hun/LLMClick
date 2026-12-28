@@ -4,6 +4,7 @@
 pipeline:
   recipe: llm_pretrain
   name: pretrain-ko-qwen3-0.6b
+  task_type: Model Tuning
   seed: 20260920
   output_dir: ./output
 

@@ -5,6 +5,7 @@
 pipeline:
   recipe: llm_decision_sft
   name: route-qwen3-0.6b
+  task_type: Model Tuning
   seed: 20261017
   output_dir: ./output
 

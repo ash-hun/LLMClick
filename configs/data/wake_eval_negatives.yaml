@@ -4,6 +4,7 @@
 pipeline:
   recipe: data_speech
   name: wake-eval-negatives
+  task_type: Generate Data
   seed: 20261017
   output_dir: ./output
 

@@ -149,7 +149,8 @@ print(tokenizer.decode(output[0][inputs["input_ids"].shape[1]:], skip_special_to
    cp configs/llm/sft.yaml configs/llm/my_model.yaml
    ```
 
-   - `pipeline.name`: your model's name, the start of the experiment directory's name;
+   - `pipeline.name`: your model's name, the start of the experiment ID; `task_type` stays as the recipe needs it, and
+     `category` (optional) is where `/monitor` files the experiment;
    - `data.sources`: `path:` to your file (or a `huggingface` source, as in `configs/llm/grpo_gsm8k.yaml`);
      rows that share their `state` with a row of `exclude: <file>` are left out, to keep decision rows for evaluation;
    - `training`: remove `max_steps` for a full run, set `epochs`, `lr`, `batch_size`;
@@ -168,6 +169,11 @@ curl -s -X POST localhost:8000/api/jobs -H 'content-type: application/json' \
   -d '{"config_path": "configs/llm/sft.yaml"}'             # returns a job_id; the job runs in the background
 curl -s localhost:8000/api/jobs/<job_id>                   # status, per-stage progress, then the result
 ```
+
+Watch every run in the browser at `http://localhost:8000/monitor`, those started with `llmclick run` included: stages,
+progress, time left, metric curves, GPU, log, and which data and training led to which model. Its second tab, Comparing, sets runs of the same recipe beside a baseline: final
+scores, the settings that differ, and their curves in one plot. It only reads what runs
+write under `./output`, so closing it, or stopping the server, does not touch a run started from the CLI.
 
 Or in Docker: `IMAGE_TAG=$(git rev-parse --short HEAD) docker compose up -d --build`. The API listens on the host's
 loopback only; from another machine, `ssh -L 8000:localhost:8000 <server>`. Sending the same config again returns
@@ -293,13 +299,14 @@ LLMClick/
 │   ├── stage_base.py             #   Stage: one fingerprinted, rerunnable unit of work
 │   ├── pipeline_runner.py        #   Pipeline: runs a recipe's stages; build()/load() turn a config into one
 │   ├── progress_reporter.py      #   Progress, BarProgress (terminal), StateProgress (API jobs)
+│   ├── run_recorder.py           #   RunRecorder: every run's progress in <experiment>/progress.json (run_record.py is its shape)
 │   ├── recipe_registry.py        #   Registry, RECIPES, CHANNELS
 │   ├── file_store.py             #   content hashes, atomic writes, JSON and JSONL, locks
 │   ├── device_selector.py        #   cuda, then mps, then cpu, unless the config names one
 │   ├── logger.py settings.py     #   structlog setup (LOG_FORMAT); process settings from environment/.env (LLMCLICK_ENV)
 │   ├── config/                   #   config_schema.py (BaseConfig), experiment_store.py (directories, manifest)
 │   ├── cli_app.py                #   llmclick run|validate|recipes|serve
-│   └── api/                      #   api_app.py; routers: config_channel, job_channel, system_channel; job_store.py, access_guard.py
+│   └── api/                      #   api_app.py; routers: config_channel, job_channel, run_channel, system_channel; job_store.py, run_store.py, run_comparison.py, access_guard.py; monitor/ (the page)
 ├── modeling/                     # Modeling channel: config -> trained, validated model
 │   ├── modeling_config.py        #   ModelingConfig: tracker, validation bounds
 │   ├── modeling_stages.py        #   TrainStage, ValidateStage (templates every recipe fills in)
@@ -377,7 +384,10 @@ package that registers recipes; it joins by adding its name to `CHANNELS` in `co
 ```yaml
 pipeline:
   recipe: llm_sft                   # which pipeline builds this model
-  name: my-model
+  name: my-model                    # the experiment ID is this and a hash of the config: my-model-1a2b3c4d
+  task_type: Model Tuning           # required: Generate Data, Model Tuning or Evaluation, as the recipe does
+  category: Gateway Routing         # optional, in your own words; default None
+  organization: Personal            # optional: Personal (default) or Company
   stages: [data, train]             # optional; default all. Stages they read are added, train always brings validate
 ```
 
@@ -393,10 +403,12 @@ pipeline:
   groups of steps that share samples, so a resume never lands inside such a group.
 - **Locks.** A stage directory is locked while it is built, so a CLI run and an API job asking for the same stage
   never build it twice; the second one says that it is waiting (progress note, log) and then reuses the result.
-- **Identity.** The experiment directory is `<name>-<hash>`; `stages`, `output_dir` and `tracker` are not part of
-  the hash, because they say how to run, not what to build.
+- **Identity.** The experiment directory is `<name>-<hash>`; `stages`, `output_dir`, `tracker`, `organization`,
+  `category` and `task_type` are not part of the hash, because they do not say what to build.
+- **Labels.** `/monitor` files experiments under their `category`. At a terminal `llmclick run` asks for the labels the
+  config leaves out; without one, and over HTTP, a config without `task_type` is refused. A rerun keeps what was said before.
 - **Progress.** The CLI shows two bars (stages, and steps inside the running stage); API jobs report the same
-  state in `progress`. Every long phase names itself there: loading the model, checking lengths, a method's
+  state in `progress`, and every run writes it to `<experiment>/progress.json` for `/monitor`. Every long phase names itself there: loading the model, checking lengths, a method's
   preparation (reference margins, reasoning chains), the steps, fitting the temperature, saving.
 - **Lengths.** Before the first training step every training and held-out row is measured against
   `training.max_length`, including the tokens a method adds later (generated completions, reasoning chains).

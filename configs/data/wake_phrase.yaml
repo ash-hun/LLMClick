@@ -5,6 +5,7 @@
 pipeline:
   recipe: data_speech
   name: wake-phrase
+  task_type: Generate Data
   seed: 20260920
   output_dir: ./output
 

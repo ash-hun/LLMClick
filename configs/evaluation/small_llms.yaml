@@ -5,6 +5,7 @@
 pipeline:
   recipe: evaluation_compare
   name: small-llms
+  task_type: Evaluation
   seed: 20261018
   output_dir: ./output
 

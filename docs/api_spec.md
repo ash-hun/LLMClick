@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| Last Updated | 2026-12-13 |
+| Last Updated | 2026-12-28 |
 | Base URL | `http://localhost:8000` |
 | 데이터 포맷 | JSON (UTF-8) |
 | 인증 | `API_TOKEN` 이 설정되면 `/api/*` 전부 `Authorization: Bearer <token>`, 비어 있으면 없음 |
@@ -23,8 +23,14 @@
    - [POST /api/jobs](#post-apijobs)
    - [GET /api/jobs/{job_id}](#get-apijobsjob_id)
    - [DELETE /api/jobs/{job_id}](#delete-apijobsjob_id)
+   - [GET /api/runs](#get-apiruns)
+   - [GET /api/runs/{experiment}](#get-apirunsexperiment)
+   - [GET /api/runs/{experiment}/log](#get-apirunsexperimentlog)
+   - [GET /api/runs/{experiment}/metrics](#get-apirunsexperimentmetrics)
+   - [GET /api/comparison](#get-apicomparison)
    - [GET /api/evaluations](#get-apievaluations)
    - [GET /api/evaluations/{experiment}](#get-apievaluationsexperiment)
+   - [GET /api/system/gpus](#get-apisystemgpus)
    - [GET /api/system/recipes](#get-apisystemrecipes)
    - [GET /health](#get-health)
 4. [데이터 모델](#데이터-모델)
@@ -113,7 +119,7 @@ POST /api/config/load?config_path=configs/llm/sft.yaml
 |---|---|---|
 | `200` | 정상 | ConfigSummary |
 | `404` | 파일 없음 | `{"detail": "No such config: ..."}` |
-| `422` | 스키마 위반 | `{"detail": "..."}` |
+| `422` | 스키마 위반, `task_type` 이 없거나 레시피와 맞지 않음 | `{"detail": "..."}` |
 
 #### 호출 예시
 
@@ -169,13 +175,13 @@ POST /api/config/validate
 | 코드 | 의미 | 본문 |
 |---|---|---|
 | `200` | 정상 | ConfigSummary |
-| `422` | 스키마 위반 | `{"detail": "..."}` |
+| `422` | 스키마 위반, `task_type` 이 없거나 레시피와 맞지 않음 | `{"detail": "..."}` |
 
 #### 호출 예시
 
 ```bash
 $ curl -s -X POST http://localhost:8000/api/config/validate -H 'content-type: application/json' \
-  -d '{"pipeline":{"recipe":"llm_sft","name":"x"},"model":{"architecture":"nope","name":"Qwen/Qwen3.5-0.8B","revision":"2fc06364715b967f1860aea9cf38778875588b17"},"data":{"sources":[{"name":"local_jsonl","path":"samples/llm_sft.jsonl"}]}}'
+  -d '{"pipeline":{"recipe":"llm_sft","name":"x","task_type":"Model Tuning"},"model":{"architecture":"nope","name":"Qwen/Qwen3.5-0.8B","revision":"2fc06364715b967f1860aea9cf38778875588b17"},"data":{"sources":[{"name":"local_jsonl","path":"samples/llm_sft.jsonl"}]}}'
 {"detail":"1 validation error for SFTConfig\n  Value error, Unknown architecture 'nope'; registered: ['hybrid', 'transformer'] [type=value_error, input_value={'recipe': 'llm_sft', 'na...mples/llm_sft.jsonl'}]}}, input_type=dict] ..."}
 $ curl -s -X POST http://localhost:8000/api/config/validate -H 'content-type: application/json' -d '{"pipeline":{"name":"x"}}'
 {"detail":"pipeline.recipe is None; registered: ['asr_cohere', 'data_speech', 'data_synthetic', 'embedding_contrastive', 'evaluation_benchmark', 'evaluation_compare', 'evaluation_custom', 'evaluation_decision', 'evaluation_embedding', 'evaluation_wakeword', 'llm_agent_rl', 'llm_decision_cispo', 'llm_decision_export', 'llm_decision_sft', 'llm_dpo', 'llm_grpo', 'llm_instruction', 'llm_kto', 'llm_merge', 'llm_multi_teacher_on_policy_distillation', 'llm_on_policy_distillation', 'llm_orpo', 'llm_pretrain', 'llm_quantize', 'llm_reward', 'llm_sft', 'llm_simpo', 'llm_tokenizer', 'tts_piper', 'tts_qwen', 'wakeword']"}
@@ -286,7 +292,7 @@ POST /api/jobs
 |---|---|---|
 | `202` | 접수 (대기 중이거나 실행 중인 같은 Job 이 있으면 그 Job) | JobResponse |
 | `404` | config 파일 없음 | `{"detail": "..."}` |
-| `422` | 본문·config 스키마 위반 | `{"detail": "..."}` |
+| `422` | 본문이나 config 스키마 위반, `task_type` 이 없거나 레시피와 맞지 않음 | `{"detail": "..."}` |
 
 #### 호출 예시
 
@@ -426,6 +432,293 @@ $ curl -s -X DELETE http://localhost:8000/api/jobs/sft-qwen3.5-0.8b-<hash>-<stag
 
 ---
 
+### GET /api/runs
+
+서버를 실행한 디렉터리의 `./output` 에 있는 실행 목록. CLI 로 시작한 것과 Job 으로 시작한 것이 모두 나온다. 실행 중인 것이 먼저, 그다음 최근 순.
+
+#### Endpoint
+
+```
+GET /api/runs
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `limit` | query | int (1에서 200) | 아니오 | 50 | 앞에서부터 이만큼만 |
+
+#### Response Body
+
+[RunSummary](#runsummary) 의 필드에 `group` 을 더한 객체의 배열. `group`(string)은 화면이 실험을 묶는 이름으로, `category` 이고 없으면 `None`. config 에 `task_type` 이 없는 예전 실험은 서로 읽고 읽힌 관계와 이름의 앞부분으로 추정한 이름을 갖는다.
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상 | 배열 (비어 있을 수 있음) |
+| `422` | `limit` 이 범위 밖 | `{"detail": [...]}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s 'http://localhost:8000/api/runs?limit=1'
+[{"experiment":"abl-model-compare-gpt-741c76e5","recipe":"data_synthetic","organization":null,"category":null,"task_type":"Generate Data","state":"unrecorded","current":null,"done":0,"total":null,"remaining_seconds":null,"finished":true,"stalled":false,"started_at":"2026-12-28T08:49:33.629761Z","ended_at":"2026-12-28T09:18:31.325290Z","group":"abl-model-compare"}]
+$ curl -s 'http://localhost:8000/api/runs?limit=0'
+{"detail":[{"type":"greater_than_equal","loc":["query","limit"],"msg":"Input should be greater than or equal to 1","input":"0","ctx":{"ge":1}}]}
+```
+
+#### 특이사항
+
+**재호출** — 상태를 바꾸지 않음. 실험마다 작은 파일 하나를 읽고, 묶음을 정하려고 `config.yaml` 이 가리키는 경로가 있는지 확인한다. 워커를 기다리는 Job 은 아직 시작하지 않았으므로 나오지 않는다.
+
+---
+
+### GET /api/runs/{experiment}
+
+실행 하나의 진행률과, 단계 그래프, 실험 그래프.
+
+#### Endpoint
+
+```
+GET /api/runs/{experiment}
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `experiment` | path | string | 예 | 없음 | 실험 키 (`GET /api/runs` 의 `experiment`). `output/` 바로 아래 실험 디렉터리만 |
+
+#### Response Body
+
+[RunDetail](#rundetail).
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상 | RunDetail |
+| `404` | 그런 실험 없음 | `{"detail": "No such experiment: ..."}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s http://localhost:8000/api/runs/route-qwen3-0.6b-47da1d7d
+{"experiment":"route-qwen3-0.6b-47da1d7d","recipe":"llm_decision_sft","state":"unrecorded",...,"has_metrics":true,"stages":{"nodes":[{"id":"data","label":"data","kind":"stage","state":"done","description":"데이터를 읽어 형식을 확인하고, 학습용과 검증용으로 나눕니다.","column":0,"members":[]},...],"edges":[]},"experiments":{"nodes":[{"id":"route-5ca5a6d2","label":"route-5ca5a6d2","kind":"experiment","state":"unrecorded","description":null,"column":0,"members":[]},...],"edges":[{"source":"route-5ca5a6d2","target":"route-qwen3-0.6b-47da1d7d"},...]}}
+$ curl -s http://localhost:8000/api/runs/nope
+{"detail":"No such experiment: nope"}
+```
+
+#### 특이사항
+
+**재호출** — 상태를 바꾸지 않음. 실험 그래프는 각 실험의 `config.yaml` 에 적힌 경로로 만들고, 파일이 바뀐 config 만 다시 읽는다.
+
+---
+
+### GET /api/runs/{experiment}/log
+
+실행의 `pipeline.log` 마지막 부분.
+
+#### Endpoint
+
+```
+GET /api/runs/{experiment}/log
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `experiment` | path | string | 예 | 없음 | 실험 키 (`GET /api/runs` 의 `experiment`). `output/` 바로 아래 실험 디렉터리만 |
+| `http` | query | bool | 아니오 | false | 성공한 HTTP 요청과 404 도 포함 |
+| `lines` | query | int (1에서 1000) | 아니오 | 200 | 마지막 몇 줄 |
+
+#### Response Body
+
+[RunLog](#runlog).
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상. 로그가 없으면 빈 배열 | RunLog |
+| `404` | 그런 실험 없음 | `{"detail": "No such experiment: ..."}` |
+| `422` | `lines` 가 범위 밖 | `{"detail": [...]}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s 'http://localhost:8000/api/runs/route-qwen3-0.6b-47da1d7d/log?lines=1'
+{"lines":["2026-10-18 03:44:06,132 core.pipeline INFO [route-qwen3-0.6b-47da1d7d] validate: cached"],"hidden":3}
+$ curl -s http://localhost:8000/api/runs/nope/log
+{"detail":"No such experiment: nope"}
+```
+
+#### 특이사항
+
+**재호출** — 상태를 바꾸지 않음. 파일 끝 256 KiB 안에서만 읽는다.
+
+---
+
+### GET /api/runs/{experiment}/metrics
+
+학습 스텝마다 남긴 지표. 받은 `offset` 을 다음 호출에 넘기면 새로 늘어난 줄만 받는다.
+
+#### Endpoint
+
+```
+GET /api/runs/{experiment}/metrics
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `experiment` | path | string | 예 | 없음 | 실험 키 (`GET /api/runs` 의 `experiment`). `output/` 바로 아래 실험 디렉터리만 |
+| `offset` | query | int (0 이상) | 아니오 | 0 | 지난 응답의 `offset` |
+
+#### Response Body
+
+[RunMetrics](#runmetrics).
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상. 학습 기록이 없는 실행은 빈 배열 | RunMetrics |
+| `404` | 그런 실험 없음 | `{"detail": "No such experiment: ..."}` |
+| `422` | `offset` 이 음수 | `{"detail": [...]}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s http://localhost:8000/api/runs/route-qwen3-0.6b-47da1d7d/metrics
+{"points":[{"step":1.0,"loss":0.5887070894241333,"lr":2.380952380952381e-06,"accuracy":0.5},...],"offset":34446,"more":false,"reset":false}
+$ curl -s http://localhost:8000/api/runs/nope/metrics
+{"detail":"No such experiment: nope"}
+```
+
+#### 특이사항
+
+**재호출** — 상태를 바꾸지 않음. 같은 `offset` 이면 그 뒤로 늘어난 줄까지 돌려준다. 한 번에 1 MiB 까지 읽고 쓰는 중인 마지막 줄은 뺀다. 학습을 재개하면 파일이 다시 쓰이므로, `reset` 이 참이거나 실행의 `started_at` 이 바뀌면 받은 값을 버리고 처음부터 읽는다.
+
+---
+
+### GET /api/comparison
+
+레시피가 같은 실험들을 기준 실험 하나와 비교한다. 이미 있는 `manifest.json` 과 `config.yaml` 만 읽는다. 학습 곡선은 [GET /api/runs/{experiment}/metrics](#get-apirunsexperimentmetrics) 로 받는다.
+
+#### Endpoint
+
+```
+GET /api/comparison
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| `baseline` | query | string | 예 | 없음 | 기준 실험 키 |
+| `experiment` | query | string, 1개에서 3개까지 반복 | 예 | 없음 | 비교할 실험 키. 기준이나 앞의 것과 같으면 한 번만 |
+
+#### Response Body
+
+[Comparison](#comparison).
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상. 끝나지 않은 실험은 지표가 null | Comparison |
+| `404` | 없는 실험 | `{"detail": "No such experiment: ..."}` |
+| `422` | 레시피가 다름, `experiment` 가 없거나 셋을 넘음 | `{"detail": "..."}` 또는 `{"detail": [...]}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s 'http://localhost:8000/api/comparison?baseline=gateway-routing-qwen3-0.6b-909503bb&experiment=gateway-routing-qwen3.5-0.8b-88e7a275'
+{"recipe":"llm_decision_sft","runs":[...],"metrics":[{"name":"accuracy","scores":[{"value":0.853515625,"stderr":null,"delta":null,"margin":null,"decided":null},{"value":0.8828125,"stderr":null,"delta":0.029296875,"margin":null,"decided":null}]},...],"settings":[{"key":"model.architecture","values":["transformer","hybrid"]},...],"same_settings":39,"same_data":[true,true]}
+$ curl -s 'http://localhost:8000/api/comparison?baseline=preset-mps-a4f9a448&experiment=jarvis-qwen-f9168de6'
+{"detail":"jarvis-qwen-f9168de6 was built by tts_qwen, the baseline preset-mps-a4f9a448 by evaluation_benchmark"}
+```
+
+#### 특이사항
+
+**재호출**: 상태를 바꾸지 않음. 실험마다 작은 파일 세 개를 읽는다. 이름과 실행 방법만 정하는 설정(`name`, `output_dir`, `stages`, `tracker`)은 비교하지 않는다.
+
+---
+
 ### GET /api/evaluations
 
 평가 레시피가 쓴 보고서 목록. `output_dir` 아래 실험 디렉토리의 `manifest.json` 을 훑어 레시피가 `evaluation_` 으로
@@ -536,6 +829,62 @@ $ curl -s http://localhost:8000/api/evaluations/nope
 #### 특이사항
 
 **재호출** — 상태를 바꾸지 않음.
+
+---
+
+### GET /api/system/gpus
+
+서버의 NVIDIA GPU 상태. `nvidia-smi` 로 읽는다.
+
+#### Endpoint
+
+```
+GET /api/system/gpus
+```
+
+#### 호출 규약
+
+| 항목 | 값 |
+|---|---|
+| Method | `GET` |
+| 인증 | `API_TOKEN` 설정 시 Bearer |
+| 요청 Content-Type | 없음 (본문 없음) |
+| 응답 Content-Type | `application/json` |
+| 필수 헤더 | `API_TOKEN` 설정 시 `Authorization` |
+
+#### Request Body
+
+없음.
+
+#### Query / Path 파라미터
+
+| 파라미터 | 위치 | 타입 | 필수 | 기본값 | 설명 |
+|---|---|---|---|---|---|
+| — | — | — | — | — | 없음 |
+
+#### Response Body
+
+[GpuStatus](#gpustatus) 배열.
+
+#### 응답 코드
+
+| 코드 | 의미 | 본문 |
+|---|---|---|
+| `200` | 정상. `nvidia-smi` 가 없거나 5초 안에 답하지 않으면 빈 배열 | 배열 |
+| `401` | 토큰 없음 또는 틀림 | `{"detail": "..."}` |
+
+#### 호출 예시
+
+```bash
+$ curl -s http://localhost:8000/api/system/gpus   # Mac
+[]
+$ curl -s http://localhost:8000/api/system/gpus   # API_TOKEN 이 설정된 서버
+{"detail":"Authorization: Bearer <API_TOKEN> is required"}
+```
+
+#### 특이사항
+
+**재호출** — 상태를 바꾸지 않음. 5초 안에 다시 부르면 지난 결과를 돌려준다.
 
 ---
 
@@ -681,6 +1030,20 @@ $ curl -s http://localhost:8000/health
 
 ## 데이터 모델
 
+### Comparison
+
+배열의 순서는 모두 `runs` 와 같고, 첫째가 기준이다.
+
+| 필드 | 타입 | 널 허용 | 설명 |
+|---|---|---|---|
+| `recipe` | string | 아니오 | 모든 실험의 레시피 |
+| `runs` | object[] | 아니오 | [RunSummary](#runsummary) |
+| `metrics[].name` | string | 아니오 | 지표. 중첩된 결과는 점으로 이음(`gsm8k.exact_match`) |
+| `metrics[].scores[]` | object | 예 | `value`, `stderr`(있을 때), 기준 대비 차이 `delta`, 95% 구간의 절반 `margin`, 차이가 그보다 큰지 `decided`. 두 표준오차가 다 있어야 `margin` 과 `decided` 가 나옴. 그 실험이 재지 않은 지표는 null |
+| `settings[]` | object | 아니오 | 값이 다른 설정의 `key`(`training.lr`)와 `values`. 그 설정이 없는 실험은 null |
+| `same_settings` | int | 아니오 | 모든 실험에서 같은 설정의 수 |
+| `same_data[]` | bool | 예 | 데이터 단계의 지문이 기준과 같은지. 데이터 단계가 없으면 null |
+
 ### ConfigSummary
 
 | 필드 | 타입 | 널 허용 | 설명 |
@@ -730,10 +1093,82 @@ $ curl -s http://localhost:8000/health
 | `total` | int | 예 | 현재 스테이지의 전체 단위. 스테이지가 알리지 않으면 null |
 | `note` | string | 아니오 | 현재 스테이지의 부가 정보 (예: `loss 0.4312`, 처리 중인 벤치마크 이름) |
 
+### GpuStatus
+
+| 필드 | 타입 | 널 허용 | 설명 |
+|---|---|---|---|
+| `index`, `name` | int, string | 아니오 | GPU 번호와 이름 |
+| `utilization` | float | 예 | 사용률(%). 이 아래 값은 장비가 알리지 않으면 null |
+| `memory_used_mib`, `memory_total_mib` | float | 예 | 메모리(MiB) |
+| `temperature` | float | 예 | 섭씨 온도 |
+| `power_watts`, `power_limit_watts` | float | 예 | 전력과 한도(W) |
+
+### Graph
+
+| 필드 | 타입 | 널 허용 | 설명 |
+|---|---|---|---|
+| `nodes[].id`, `nodes[].label` | string | 아니오 | 단계 이름, 실험 키 또는 파일 경로와 화면에 쓸 이름 |
+| `nodes[].kind` | string | 아니오 | `stage` / `experiment` / `file` |
+| `nodes[].state` | string | 예 | 단계는 `pending` / `running` / `done` / `cached` / `failed` / `cancelled`, 실험은 RunSummary 의 `state`, 파일은 null |
+| `nodes[].description` | string | 예 | 그 단계가 하는 일 한 문장. 같은 이름이라도 레시피마다 다름. 실험과 파일 노드, 설명이 없는 단계는 null |
+| `nodes[].column` | int | 아니오 | 왼쪽부터의 위치. 읽는 것보다 항상 오른쪽 |
+| `nodes[].members` | object[] | 아니오 | 이름의 `:` 앞부분이 같아 한 노드로 묶인 단계들의 `id`, `state` |
+| `edges[]` | object | 아니오 | `source` 를 `target` 이 읽음 |
+
+### RunDetail
+
+[RunSummary](#runsummary) 의 필드에 더해:
+
+| 필드 | 타입 | 널 허용 | 설명 |
+|---|---|---|---|
+| `note` | string | 아니오 | 현재 단계가 하고 있는 일 |
+| `error` | string | 예 | `failed` 일 때 예외 종류와 메시지, 2,000자까지 |
+| `rate` | float | 예 | 최근 속도로 잰 초당 처리량 |
+| `elapsed_seconds` | float | 예 | 실행 중이면 현재 단계의 경과, 끝났으면 전체 시간 |
+| `seconds_since_progress`, `seconds_since_heartbeat` | float | 예 | 마지막 진행과 마지막 생존 신호 뒤로 지난 시간 |
+| `has_metrics` | bool | 아니오 | 학습 스텝 기록이 있는지 |
+| `stages` | object | 아니오 | 단계의 [Graph](#graph). `unrecorded` 면 `edges` 가 비어 있음 |
+| `experiments` | object | 아니오 | 이 실험이 읽은 실험과 파일, 이 실험을 읽은 실험의 [Graph](#graph). 없으면 빈 그래프 |
+
+### RunLog
+
+| 필드 | 타입 | 널 허용 | 설명 |
+|---|---|---|---|
+| `lines` | string[] | 아니오 | 오래된 줄부터 |
+| `hidden` | int | 아니오 | 읽은 부분에서 뺀 HTTP 요청 줄 수 |
+
+### RunMetrics
+
+| 필드 | 타입 | 널 허용 | 설명 |
+|---|---|---|---|
+| `points` | object[] | 아니오 | `training.jsonl` 의 줄: `step`, `loss`, `lr`, `grad_norm`(자르기 전 크기), 학습 방법의 지표, `eval/*`. NaN 과 무한대는 null |
+| `offset` | int | 아니오 | 다음 호출에 넘길 값 |
+| `more` | bool | 아니오 | 남은 줄이 있어 바로 다시 불러야 함 |
+| `reset` | bool | 아니오 | 넘긴 `offset` 이 지금 파일과 맞지 않아 처음부터 읽었음 |
+
+### RunSummary
+
+| 필드 | 타입 | 널 허용 | 설명 |
+|---|---|---|---|
+| `experiment`, `recipe` | string | 아니오 | 실험 키, 레시피 |
+| `organization` | string | 예 | `Personal` / `Company`. 이 값을 받기 전의 실험은 null |
+| `category` | string | 예 | 실험이 속한 작업. 적지 않았으면 null |
+| `task_type` | string | 아니오 | `Generate Data` / `Model Tuning` / `Evaluation`. 예전 실험은 레시피로 정함 |
+| `state` | string | 아니오 | `running` / `waiting`(같은 단계를 만드는 다른 실행을 기다림) / `done` / `failed` / `cancelled` / `died`(실행 중으로 기록됐지만 프로세스가 없음) / `lost`(실행 중이라는데 60초 넘게 신호가 없고 프로세스가 끝났는지 모름) / `unrecorded`(진행 기록이 없는 예전 실험) |
+| `current` | string | 예 | 실행 중인 단계, 멈춘 실행이면 멈춘 단계 |
+| `done`, `total` | int | `total` 만 | 현재 단계에서 끝난 단위와 전체 |
+| `remaining_seconds` | float | 예 | 현재 단계의 남은 시간. 속도를 모르면 null |
+| `finished` | bool | 아니오 | 하려던 일을 끝냈는지. `unrecorded` 는 레시피의 마지막 단계(`select`, `validate`, `report`)의 결과가 있는지로 판단 |
+| `stalled` | bool | 아니오 | 살아 있지만 평소 속도로 설명되지 않을 만큼 진행이 없음(3분과 한 단위 시간의 10배 중 긴 쪽) |
+| `started_at`, `ended_at` | string | 예 | UTC 시각. `unrecorded` 는 파일 시각으로, `started_at` 은 처음 시작할 때 쓴 `config.yaml`, `ended_at` 은 단계가 끝날 때마다 바뀌는 `manifest.json` 의 시각. 여러 번 실행한 실험이면 둘 사이가 걸린 시간이 아님. `died` 는 마지막 생존 신호 |
+
 ### Config
 
-공통 키는 `core/config/config_schema.py` 의 `BaseConfig`(recipe, name, seed, output_dir, device, stages), 모델링 공통 키는
+공통 키는 `core/config/config_schema.py` 의 `BaseConfig`(recipe, name, organization, category, task_type, seed, output_dir, device, stages), 모델링 공통 키는
 `modeling/modeling_config.py` 의 `ModelingConfig`(tracker, validation), 레시피 고유 섹션은 레시피의 스키마가 정본이다.
+`task_type` 은 필수이고 레시피와 맞아야 한다(`data_*` 는 `Generate Data`, `evaluation_*` 는 `Evaluation`, 나머지는 `Model Tuning`).
+`organization`(기본 `Personal`)과 `category`(60자까지, 기본 없음)는 선택이다. 세 값은 실험 키와 지문에 들어가지 않고, 적지 않으면 같은 실험의
+앞선 실행에서 적은 값을 이어 쓴다.
 스키마에 없는 키는 최상위든 섹션 안이든 422 (`data.sources[*]` 와 `method.reward` 처럼 `name` + 임의 파라미터인 항목 제외).
 
 LLM, Embedding, 음성 인식 계열 레시피는 `modeling/tuning/tuning_config.py` 의 `TuningConfig` 를 공유한다: `model`(architecture, name,

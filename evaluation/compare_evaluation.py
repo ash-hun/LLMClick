@@ -12,6 +12,7 @@ from pydantic import Field, model_validator
 
 from core.stage_base import Outputs, Stage
 from core.file_store import read_jsonl, write_json
+from core.score_verdict import Z, verdict
 from evaluation.benchmark_evaluation import HARNESS, Benchmarks, HarnessSettings, documents, harness_version
 from evaluation.evaluation_config import EvaluationData, SourceModel
 from evaluation.source_model import SourceExperiment
@@ -22,7 +23,6 @@ from evaluation.custom_stages import contamination
 REPORT = "report.json"
 CHART = "axes.svg"
 SUMMARY = "summary.md"
-Z = 1.96  # two-sided 95% interval
 MISTAKES = 12  # confusions the summary lists per question
 PRIMARY = ("exact_match", "acc_norm", "acc", "prompt_level_strict_acc", "f1", "mrr", "accuracy", "reward")
 
@@ -85,16 +85,6 @@ def primary(scores: dict[str, float]) -> str | None:
     """The metric a benchmark is summarized by: the first well-known one it reports, else its first number."""
     candidates = [key for key in scores if not key.endswith("_stderr")]
     return next((key for key in PRIMARY if key in candidates), candidates[0] if candidates else None)
-
-
-def verdict(value: float, base: float, stderr: float | None, base_stderr: float | None) -> dict[str, Any]:
-    """The difference to the base run and whether it is outside the 95% interval of the two measurements. Without
-    standard errors (the recipes' own metrics report none) the difference is given and `decided` is null."""
-    delta = value - base
-    if stderr is None or base_stderr is None:
-        return {"delta": delta, "decided": None}
-    margin = Z * math.sqrt(stderr ** 2 + base_stderr ** 2)
-    return {"delta": delta, "margin": margin, "decided": abs(delta) > margin}
 
 
 def paired(first: list[dict[str, Any]], second: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

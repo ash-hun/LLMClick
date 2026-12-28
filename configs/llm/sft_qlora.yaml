@@ -5,6 +5,7 @@
 pipeline:
   recipe: llm_sft
   name: sft-qlora-qwen3-1.7b
+  task_type: Model Tuning
   seed: 20260920
   output_dir: ./output
   device: cuda

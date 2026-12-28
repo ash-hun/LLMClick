@@ -3,6 +3,7 @@
 pipeline:
   recipe: evaluation_compare
   name: sft-qwen3.5-0.8b-vs-base
+  task_type: Evaluation
   output_dir: ./output
 
 runs:

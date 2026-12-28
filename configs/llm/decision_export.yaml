@@ -4,6 +4,7 @@
 pipeline:
   recipe: llm_decision_export
   name: decision-export-qwen3.5-0.8b
+  task_type: Model Tuning
   seed: 20260920                    # the training run's seed, source and share: the same rows are held out again
   output_dir: ./output
 

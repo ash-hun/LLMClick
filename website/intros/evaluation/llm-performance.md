@@ -105,7 +105,7 @@ you measure: the base model and your checkpoints, scored by one harness under on
 comparison these published charts cannot give.
 
 ```yaml
-pipeline: {recipe: evaluation_compare, name: base-vs-finetune}
+pipeline: {recipe: evaluation_compare, name: base-vs-finetune, task_type: Evaluation}
 runs:
   - {label: qwen3-0.6b, architecture: transformer, name: Qwen/Qwen3-0.6B, revision: c1899de289a04d12100db370d81485cdf75e47ca}
   - {label: finetune, experiment: output/<experiment>, checkpoint: validate}

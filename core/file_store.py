@@ -7,7 +7,7 @@ import shutil
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 
 def sha256_file(path: Path) -> str:
@@ -78,6 +78,29 @@ def locked(path: Path, on_wait: Callable[[], None] | None = None) -> Iterator[No
                 on_wait()
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
         yield
+
+
+def try_locked(path: Path) -> IO[str] | None:
+    """Take an exclusive lock on `path` without waiting: the open file that holds it until it is closed (or the
+    process ends), or None when another thread or process has it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = path.open("w")
+    try:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        stream.close()
+        return None
+    return stream
+
+
+def is_locked(path: Path) -> bool:
+    """Whether a live process, or a child it left behind, holds the lock on `path`."""
+    with path.open() as stream:
+        try:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
 
 
 SMALL_FILE = 1 << 20
